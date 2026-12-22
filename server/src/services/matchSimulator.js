@@ -1,0 +1,150 @@
+import Match from "../models/Match.js";
+import Ball from "../models/Ball.js";
+
+const activeSimulators = new Map();
+
+const generateDelivery = () => {
+    const outcomes = [0, 0, 1, 1, 1, 2, 2, 3, 4, 6];
+
+    // Small chance of an extra
+    const random = Math.random();
+
+    if (random < 0.04) {
+        return {
+            batsmanRuns: 0,
+            extras: 1,
+            extraType: "wide",
+            isLegal: false,
+            wicket: false
+        };
+    }
+
+    if (random < 0.07) {
+        return {
+            batsmanRuns: 0,
+            extras: 1,
+            extraType: "no-ball",
+            isLegal: false,
+            wicket: false
+        };
+    }
+
+    const batsmanRuns =
+        outcomes[Math.floor(Math.random() * outcomes.length)];
+
+    const wicket = Math.random() < 0.05;
+
+    return {
+        batsmanRuns,
+        extras: 0,
+        extraType: "none",
+        isLegal: true,
+        wicket
+    };
+};
+
+export const startMatchSimulator = (matchId, broadcastBall) => {
+    if (activeSimulators.has(matchId)) {
+        return { started: false, message: "Simulator already running." };
+    }
+
+    let stopped = false;
+    let timeout;
+
+    const stop = () => {
+        stopped = true;
+        clearTimeout(timeout);
+        activeSimulators.delete(matchId);
+    };
+
+    const run = async () => {
+        if (stopped) return;
+
+        try {
+            const match = await Match.findOne({ matchId });
+
+            if (!match || match.status !== "live") {
+                stop();
+                return;
+            }
+
+            const delivery = generateDelivery();
+
+            // Reserve a unique sequence number.
+            const updatedMatch = await Match.findOneAndUpdate(
+                { _id: match._id, status: "live" },
+                { $inc: { lastSeq: 1 } },
+                { new: true }
+            );
+
+            if (!updatedMatch) {
+                stop();
+                return;
+            }
+
+            const over = Math.floor(match.legalBalls / 6);
+            const ballNumber = (match.legalBalls % 6) + 1;
+
+            const totalRuns =
+                delivery.batsmanRuns + delivery.extras;
+
+            const ball = await Ball.create({
+                matchId: match._id,
+                seq: updatedMatch.lastSeq,
+                innings: match.currentInnings,
+                over,
+                ballNumber,
+                batter: "Demo Batter",
+                bowler: "Demo Bowler",
+                batsmanRuns: delivery.batsmanRuns,
+                extras: delivery.extras,
+                extraType: delivery.extraType,
+                totalRuns,
+                isLegal: delivery.isLegal,
+                wicket: delivery.wicket,
+                commentary: delivery.wicket
+                    ? "OUT! The batter loses their wicket!"
+                    : `${totalRuns} run(s) scored.`
+            });
+
+            const newLegalBalls =
+                match.legalBalls + (delivery.isLegal ? 1 : 0);
+
+            await Match.updateOne(
+                { _id: match._id },
+                {
+                    $inc: {
+                        runs: totalRuns,
+                        wickets: delivery.wicket ? 1 : 0
+                    },
+                    $set: {
+                        legalBalls: newLegalBalls,
+                        currentOver: Math.floor(newLegalBalls / 6),
+                        currentBall: newLegalBalls % 6
+                    }
+                }
+            );
+
+            // Broadcast only after the ball is stored.
+            broadcastBall(matchId, ball);
+
+            console.log(
+                `Match ${matchId} | Seq ${ball.seq} | ${over}.${ballNumber} | Runs ${totalRuns}`
+            );
+
+        } catch (error) {
+            console.error("Simulator error:", error.message);
+        }
+
+        if (!stopped) {
+            timeout = setTimeout(run, 3000);
+        }
+    };
+
+    activeSimulators.set(matchId, stop);
+
+    // First delivery after 3 seconds.
+    timeout = setTimeout(run, 3000);
+
+    return { started: true, message: "Simulator started." };
+};
