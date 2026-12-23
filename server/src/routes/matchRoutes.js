@@ -1,35 +1,43 @@
 
 import express from "express";
 import Match from "../models/Match.js";
-import { protect, adminOnly } from "../middleware/authMiddleware.js";
-import { startMatchSimulator } from "../services/matchSimulator.js";
 import Ball from "../models/Ball.js";
 import Prediction from "../models/Prediction.js";
-import User from "../models/User.js";
+import { protect, adminOnly } from "../middleware/authMiddleware.js";
+import { startMatchSimulator } from "../services/matchSimulator.js";
+import Chat from "../models/Chat.js";
+import chatRateLimiter from "../middleware/chatRateLimiter.js";
+import { moderateMessage } from "../services/moderationService.js";
 
 const router = express.Router();
 
-// GET all matches
+// ============================================
+// GET ALL MATCHES
+// ============================================
 router.get("/", async (req, res) => {
     try {
         const matches = await Match.find()
             .sort({ createdAt: -1 });
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             count: matches.length,
             matches
         });
 
     } catch (error) {
-        res.status(500).json({
+        console.error("Fetch matches error:", error);
+
+        return res.status(500).json({
             success: false,
-            message: "Failed to fetch matches"
+            message: "Failed to fetch matches."
         });
     }
 });
 
-// GET match by ID
+// ============================================
+// GET MATCH BY ID
+// ============================================
 router.get("/:id", async (req, res) => {
     try {
         const match = await Match.findOne({
@@ -39,24 +47,28 @@ router.get("/:id", async (req, res) => {
         if (!match) {
             return res.status(404).json({
                 success: false,
-                message: "Match not found"
+                message: "Match not found."
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             match
         });
 
     } catch (error) {
-        res.status(500).json({
+        console.error("Fetch match error:", error);
+
+        return res.status(500).json({
             success: false,
-            message: "Failed to fetch match"
+            message: "Failed to fetch match."
         });
     }
 });
 
-
+// ============================================
+// START MATCH SIMULATOR (ADMIN ONLY)
+// ============================================
 router.post("/:id/simulate", protect, adminOnly, async (req, res) => {
     try {
         const match = await Match.findOne({
@@ -74,6 +86,13 @@ router.post("/:id/simulate", protect, adminOnly, async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "This match is not live."
+            });
+        }
+
+        if (match.provider !== "simulator") {
+            return res.status(400).json({
+                success: false,
+                message: "Only simulator matches can be simulated."
             });
         }
 
@@ -98,22 +117,24 @@ router.post("/:id/simulate", protect, adminOnly, async (req, res) => {
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             message: result.message
         });
 
     } catch (error) {
-        console.error("Simulation error:", error.message);
+        console.error("Simulation error:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: "Could not start simulator."
         });
     }
 });
 
-
+// ============================================
+// GET BALL HISTORY
+// ============================================
 router.get("/:id/balls", async (req, res) => {
     try {
         const match = await Match.findOne({
@@ -122,7 +143,8 @@ router.get("/:id/balls", async (req, res) => {
 
         if (!match) {
             return res.status(404).json({
-                message: "Match not found"
+                success: false,
+                message: "Match not found."
             });
         }
 
@@ -130,32 +152,38 @@ router.get("/:id/balls", async (req, res) => {
 
         if (!Number.isInteger(since) || since < 0) {
             return res.status(400).json({
-                message: "Invalid sequence number"
+                success: false,
+                message: "Invalid sequence number."
             });
         }
 
-      const balls = await Ball.find({
-    matchId: match._id,
-    seq: { $gt: since }
-      })
-    .sort({ seq: -1 })
-    .limit(100);
+        const balls = await Ball.find({
+            matchId: match._id,
+            seq: { $gt: since }
+        })
+            .sort({ seq: -1 })
+            .limit(100);
 
-   balls.reverse();
+        balls.reverse();
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             balls
         });
 
     } catch (error) {
-        console.error(error.message);
-        res.status(500).json({
-            message: "Failed to fetch ball history"
+        console.error("Ball history error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch ball history."
         });
     }
 });
 
+// ============================================
+// GET LIVE SCOREBOARD
+// ============================================
 router.get("/:id/score", async (req, res) => {
     try {
         const match = await Match.findOne({
@@ -164,7 +192,8 @@ router.get("/:id/score", async (req, res) => {
 
         if (!match) {
             return res.status(404).json({
-                message: "Match not found"
+                success: false,
+                message: "Match not found."
             });
         }
 
@@ -172,7 +201,7 @@ router.get("/:id/score", async (req, res) => {
             ? (match.runs / (match.legalBalls / 6)).toFixed(2)
             : "0.00";
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
             score: {
                 matchId: match.matchId,
@@ -189,59 +218,144 @@ router.get("/:id/score", async (req, res) => {
         });
 
     } catch (error) {
-        console.error(error.message);
-        res.status(500).json({
-            message: "Failed to fetch scoreboard"
+        console.error("Scoreboard error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch scoreboard."
         });
     }
 });
 
-// Submit a prediction
+
+
+
+
+// ============================================
+// SEND CHAT MESSAGE
+// ============================================
+router.post(
+    "/:id/chat",
+    protect,
+    chatRateLimiter,
+    async (req, res) => {
+        try {
+            const { text } = req.body;
+
+            if (
+                typeof text !== "string" ||
+                !text.trim() ||
+                text.trim().length > 300
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Message must contain 1-300 characters."
+                });
+            }
+
+            const match = await Match.findOne({
+                matchId: req.params.id
+            });
+
+            if (!match) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Match not found."
+                });
+            }
+
+            // AI MODERATION
+   const isAllowed = await moderateMessage(text.trim());
+
+   if (!isAllowed) {
+    return res.status(422).json({
+        success: false,
+        message: "Your message was rejected by chat moderation."
+    });
+    }
+
+            const message = await Chat.create({
+                matchId: match._id,
+                userId: req.user._id,
+                name: req.user.name,
+                text: text.trim()
+            });
+
+            return res.status(201).json({
+                success: true,
+                message: "Chat message sent successfully.",
+                chat: message
+            });
+
+        } catch (error) {
+    console.error("Chat error:", error);
+
+    return res.status(503).json({
+        success: false,
+        message: "Chat moderation is temporarily unavailable. Please try again."
+    });
+}
+    }
+);
+
+
+// ============================================
+// SUBMIT PREDICTION
+// ============================================
 router.post("/:id/predictions", protect, async (req, res) => {
     try {
         const { innings, over, bucket } = req.body;
 
-        // Validate input
+        // 1. Validate request
+        const validBuckets = ["0-5", "6-10", "11+"];
+
         if (
             !Number.isInteger(innings) ||
             !Number.isInteger(over) ||
+            innings < 1 ||
             over < 0 ||
-            !["0-5", "6-10", "11+"].includes(bucket)
+            !validBuckets.includes(bucket)
         ) {
             return res.status(400).json({
+                success: false,
                 message: "Invalid prediction data."
             });
         }
 
-        // Find match using its public matchId (e.g. "demo")
+        // 2. Find match
         const match = await Match.findOne({
             matchId: req.params.id
         });
 
         if (!match) {
             return res.status(404).json({
+                success: false,
                 message: "Match not found."
             });
         }
 
+        // 3. Match must be live
         if (match.status !== "live") {
             return res.status(400).json({
+                success: false,
                 message: "Predictions are available only for live matches."
             });
         }
 
-        // Only allow prediction for the current upcoming over
+        // 4. Only current upcoming over is allowed
         if (
             innings !== match.currentInnings ||
             over !== match.currentOver
         ) {
             return res.status(400).json({
+                success: false,
                 message: "You can only predict the current upcoming over."
             });
         }
 
-        // Check whether this over has already started
-        const existingBall = await Ball.findOne({
+        // 5. Check if over has already started.
+        // This includes wides and no-balls.
+        const existingBall = await Ball.exists({
             matchId: match._id,
             innings,
             over
@@ -249,28 +363,48 @@ router.post("/:id/predictions", protect, async (req, res) => {
 
         if (existingBall) {
             return res.status(400).json({
+                success: false,
                 message: "Predictions are locked. This over has already started."
             });
         }
 
-        // Save prediction
+        // 6. Check existing prediction
+        const existingPrediction = await Prediction.exists({
+            userId: req.user._id,
+            matchId: match._id,
+            innings,
+            over
+        });
+
+        if (existingPrediction) {
+            return res.status(409).json({
+                success: false,
+                message: "You have already predicted for this over."
+            });
+        }
+
+        // 7. Save prediction
         const prediction = await Prediction.create({
             userId: req.user._id,
             matchId: match._id,
             innings,
             over,
-            bucket
+            bucket,
+            points: 0,
+            scored: false
         });
 
         return res.status(201).json({
+            success: true,
             message: "Prediction submitted successfully!",
             prediction
         });
 
     } catch (error) {
-        // Duplicate prediction
+        // Unique index prevents duplicate submissions
         if (error.code === 11000) {
             return res.status(409).json({
+                success: false,
                 message: "You have already predicted for this over."
             });
         }
@@ -278,12 +412,15 @@ router.post("/:id/predictions", protect, async (req, res) => {
         console.error("Prediction error:", error);
 
         return res.status(500).json({
+            success: false,
             message: "Unable to submit prediction."
         });
     }
 });
 
-// Get match leaderboard
+// ============================================
+// GET MATCH LEADERBOARD
+// ============================================
 router.get("/:id/leaderboard", async (req, res) => {
     try {
         const match = await Match.findOne({
@@ -292,6 +429,7 @@ router.get("/:id/leaderboard", async (req, res) => {
 
         if (!match) {
             return res.status(404).json({
+                success: false,
                 message: "Match not found."
             });
         }
@@ -306,8 +444,12 @@ router.get("/:id/leaderboard", async (req, res) => {
             {
                 $group: {
                     _id: "$userId",
-                    totalPoints: { $sum: "$points" },
-                    predictions: { $sum: 1 },
+                    totalPoints: {
+                        $sum: "$points"
+                    },
+                    predictions: {
+                        $sum: 1
+                    },
                     correctPredictions: {
                         $sum: {
                             $cond: [
@@ -349,6 +491,7 @@ router.get("/:id/leaderboard", async (req, res) => {
         ]);
 
         return res.status(200).json({
+            success: true,
             matchId: match.matchId,
             leaderboard
         });
@@ -357,10 +500,13 @@ router.get("/:id/leaderboard", async (req, res) => {
         console.error("Leaderboard error:", error);
 
         return res.status(500).json({
+            success: false,
             message: "Unable to fetch leaderboard."
         });
     }
 });
 
-
+// ============================================
+// EXPORT ROUTER
+// ============================================
 export default router;

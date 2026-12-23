@@ -1,65 +1,125 @@
+
 import Ball from "../models/Ball.js";
 import Prediction from "../models/Prediction.js";
-import { getPredictionPoints } from "./predictionService.js";
 
-export const scorePredictionsForOver = async (
-    matchId,
-    innings,
-    over
-) => {
-    // Fetch all deliveries from this over
-    const balls = await Ball.find({
-        matchId,
-        innings,
-        over
-    });
+const buckets = ["0-5", "6-10", "11+"];
 
-    // Count only legal deliveries
-    const legalBalls = balls.filter(ball => ball.isLegal).length;
+export const getPredictionPoints = (predicted, actual) => {
+    const predictedIndex = buckets.indexOf(predicted);
+    const actualIndex = buckets.indexOf(actual);
 
-    // An over is complete after 6 legal deliveries
-    if (legalBalls < 6) {
-        return;
+    // Invalid buckets should never receive points.
+    if (predictedIndex === -1 || actualIndex === -1) {
+        return 0;
     }
 
-    // Calculate total runs, including extras
-    const totalRuns = balls.reduce(
-        (sum, ball) => sum + ball.totalRuns,
+    if (predictedIndex === actualIndex) return 10;
+
+    if (Math.abs(predictedIndex - actualIndex) === 1) {
+        return 3;
+    }
+
+    return 0;
+};
+
+const getActualBucket = (totalRuns) => {
+    if (totalRuns <= 5) return "0-5";
+    if (totalRuns <= 10) return "6-10";
+    return "11+";
+};
+
+/**
+ * Scores predictions for an over once six legal deliveries
+ * have been recorded.
+ *
+ * over is zero-based.
+ */
+export const scoreCompletedOver = async ({
+    matchObjectId,
+    innings,
+    over
+}) => {
+    const deliveries = await Ball.find({
+        matchId: matchObjectId,
+        innings,
+        over
+    }).sort({ seq: 1 });
+
+    const legalDeliveries = deliveries.filter(
+        (ball) => ball.isLegal
+    );
+
+    // Do not score an incomplete over.
+    if (legalDeliveries.length < 6) {
+        return {
+            completed: false,
+            scored: 0
+        };
+    }
+
+    // Use the first six legal balls for this over.
+    const completedDeliveries = [];
+    let legalCount = 0;
+
+    for (const ball of deliveries) {
+        completedDeliveries.push(ball);
+
+        if (ball.isLegal) {
+            legalCount++;
+        }
+
+        if (legalCount === 6) break;
+    }
+
+    const totalRuns = completedDeliveries.reduce(
+        (sum, ball) => sum + Number(ball.totalRuns || 0),
         0
     );
 
-    // Convert actual runs into a bucket
-    let actualBucket;
+    const actualBucket = getActualBucket(totalRuns);
 
-    if (totalRuns <= 5) {
-        actualBucket = "0-5";
-    } else if (totalRuns <= 10) {
-        actualBucket = "6-10";
-    } else {
-        actualBucket = "11+";
-    }
-
-    // Fetch predictions that haven't been scored
+    // Only score predictions that have not already been processed.
     const predictions = await Prediction.find({
-        matchId,
+        matchId: matchObjectId,
         innings,
         over,
         scored: false
     });
 
-    // Score each prediction
+    let scored = 0;
+
     for (const prediction of predictions) {
-        prediction.points = getPredictionPoints(
+        const points = getPredictionPoints(
             prediction.bucket,
             actualBucket
         );
 
-        prediction.scored = true;
+        const result = await Prediction.updateOne(
+            {
+                _id: prediction._id,
+                scored: false
+            },
+            {
+                $set: {
+                    points,
+                    scored: true
+                }
+            }
+        );
 
-        await prediction.save();
+        if (result.modifiedCount > 0) {
+            scored++;
+        }
     }
 
     console.log(
-        `Over ${over + 1} completed. Runs: ${totalRuns}, Bucket: ${actualBucket}`
+        `Prediction scoring | Innings ${innings} | Over ${over + 1} | Runs ${totalRuns} | Bucket ${actualBucket} | Scored ${scored}`
     );
+
+    return {
+        completed: true,
+        totalRuns,
+        actualBucket,
+        scored
+    };
 };

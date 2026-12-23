@@ -1,16 +1,23 @@
+
 import mongoose from "mongoose";
 
 const chatSchema = new mongoose.Schema(
     {
+        matchId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Match",
+            required: true,
+            index: true
+        },
+
         userId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
             required: true
         },
 
-        matchId: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "Match",
+        name: {
+            type: String,
             required: true
         },
 
@@ -18,7 +25,7 @@ const chatSchema = new mongoose.Schema(
             type: String,
             required: true,
             trim: true,
-            maxlength: 500
+            maxlength: 300
         }
     },
     {
@@ -28,6 +35,4 @@ const chatSchema = new mongoose.Schema(
 
 chatSchema.index({ matchId: 1, createdAt: -1 });
 
-const Chat = mongoose.model("Chat", chatSchema);
-
-export default Chat;
+export default mongoose.model("Chat", chatSchema);

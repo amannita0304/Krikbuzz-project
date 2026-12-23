@@ -1,7 +1,7 @@
 
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
-import { scorePredictionsForOver } from "./predictionScoringService.js";
+import { scoreCompletedOver } from "./predictionScoringService.js";
 
 const activeSimulators = new Map();
 
@@ -76,7 +76,7 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                 return;
             }
 
-            // Never simulate a real API.SH match.
+            // Never simulate a real provider match.
             if (match.provider !== "simulator") {
                 stop();
                 console.log(
@@ -165,27 +165,34 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                 }
             );
 
+            // Broadcast the saved delivery.
             broadcastBall(matchId, ball);
 
             console.log(
                 `Match ${matchId} | Seq ${ball.seq} | ${over}.${ballNumber} | Runs ${totalRuns}`
             );
 
+            // Score predictions after six legal deliveries.
             const overCompleted =
                 delivery.isLegal &&
                 newLegalBalls > 0 &&
                 newLegalBalls % 6 === 0;
 
             if (overCompleted) {
-                await scorePredictionsForOver(
-                    match._id,
-                    match.currentInnings,
+                const scoringResult = await scoreCompletedOver({
+                    matchObjectId: match._id,
+                    innings: match.currentInnings,
                     over
-                );
+                });
 
-                console.log(
-                    `Predictions scored for over ${over + 1}`
-                );
+                if (scoringResult.completed) {
+                    console.log(
+                        `Predictions scored for over ${over + 1}. ` +
+                        `Runs: ${scoringResult.totalRuns}, ` +
+                        `Bucket: ${scoringResult.actualBucket}, ` +
+                        `Predictions: ${scoringResult.scored}`
+                    );
+                }
             }
 
             if (inningsCompleted) {

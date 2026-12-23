@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle, Lock, Trophy } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
@@ -12,29 +12,48 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [submitted, setSubmitted] = useState(false);
+    const [serverLocked, setServerLocked] = useState(false);
 
-    // Get authentication details from AuthContext
     const { token, isAuthenticated } = useAuth();
+
+    // Derive the target over from the number of legal deliveries.
+    const innings = score?.innings ?? 1;
+    const legalBalls = Number(score?.legalBalls ?? 0);
+    const over = Math.floor(legalBalls / 6);
+    const currentBall = legalBalls % 6;
+
+    // Reset prediction state whenever the target over changes.
+    useEffect(() => {
+        setSelectedBucket("");
+        setMessage("");
+        setError("");
+        setSubmitted(false);
+        setServerLocked(false);
+    }, [matchId, innings, over]);
 
     if (!score) return null;
 
-    // Calculate the current over (zero-based).
-    const over = Math.floor(score.legalBalls / 6);
-    const currentBall = score.legalBalls % 6;
-
-    // Check whether any delivery, including a wide or no-ball,
-    // has already started this over.
+    // A delivery of any type starts the over, including wides and no-balls.
     const overStarted = balls.some(
-        ball =>
-            ball.innings === score.innings &&
-            ball.over === over
+        (ball) =>
+            Number(ball.innings) === Number(innings) &&
+            Number(ball.over) === over
     );
 
-    const isLocked = currentBall > 0 || overStarted;
+    const isLocked =
+        currentBall > 0 ||
+        overStarted ||
+        serverLocked;
 
     const handleSubmit = async () => {
         if (!isAuthenticated || !token) {
             setError("Please log in before submitting a prediction.");
+            return;
+        }
+
+        if (isLocked) {
+            setServerLocked(true);
+            setError("This over has already started. Predictions are locked.");
             return;
         }
 
@@ -51,7 +70,7 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
             const response = await api.post(
                 `/matches/${matchId}/predictions`,
                 {
-                    innings: score.innings,
+                    innings,
                     over,
                     bucket: selectedBucket
                 },
@@ -64,13 +83,22 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
 
             setSubmitted(true);
             setMessage(
-                response.data.message || "Prediction submitted successfully!"
+                response.data.message ||
+                "Prediction submitted successfully!"
             );
         } catch (err) {
-            setError(
+            const serverMessage =
                 err.response?.data?.message ||
-                "Unable to submit prediction."
-            );
+                "Unable to submit prediction.";
+
+            setError(serverMessage);
+
+            if (
+                err.response?.status === 400 &&
+                serverMessage.toLowerCase().includes("locked")
+            ) {
+                setServerLocked(true);
+            }
         } finally {
             setSubmitting(false);
         }
@@ -85,7 +113,7 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
                     </h2>
 
                     <p className="mt-1 text-sm text-slate-400">
-                        Predict the total runs in the next over.
+                        Predict the total runs in the upcoming over.
                     </p>
                 </div>
 
@@ -103,14 +131,19 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-                {buckets.map(bucket => (
+                {buckets.map((bucket) => (
                     <button
                         key={bucket}
+                        type="button"
                         onClick={() => {
                             setSelectedBucket(bucket);
                             setError("");
                         }}
-                        disabled={isLocked || submitted || submitting}
+                        disabled={
+                            isLocked ||
+                            submitted ||
+                            submitting
+                        }
                         className={`rounded-xl border p-3 font-semibold transition ${
                             selectedBucket === bucket
                                 ? "border-blue-400 bg-blue-500/20 text-blue-300"
@@ -131,6 +164,7 @@ const PredictionPanel = ({ matchId, score, balls = [] }) => {
 
             {!isLocked && !submitted && (
                 <button
+                    type="button"
                     onClick={handleSubmit}
                     disabled={submitting || !selectedBucket}
                     className="mt-4 w-full rounded-xl bg-blue-600 py-3 font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
