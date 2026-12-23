@@ -55,4 +55,6 @@ const Prediction = mongoose.model(
     predictionSchema
 );
 
+
+
 export default Prediction;

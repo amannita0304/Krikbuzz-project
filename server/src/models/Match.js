@@ -1,7 +1,9 @@
+
 import mongoose from "mongoose";
 
 const matchSchema = new mongoose.Schema(
     {
+        // Public ID used in API routes and WebSocket connections.
         matchId: {
             type: String,
             required: true,
@@ -22,6 +24,19 @@ const matchSchema = new mongoose.Schema(
             type: String,
             enum: ["live", "completed", "upcoming"],
             default: "live"
+        },
+
+        // demo = simulator; apish = real provider feed.
+        provider: {
+            type: String,
+            enum: ["simulator", "apish"],
+            default: "simulator"
+        },
+
+        // Original match ID from API.SH.
+        providerMatchId: {
+            type: String,
+            default: undefined
         },
 
         currentInnings: {
@@ -54,13 +69,24 @@ const matchSchema = new mongoose.Schema(
             default: 0
         },
 
-      lastSeq: {
-    type: Number,
-    default: 0
-},
+        lastSeq: {
+            type: Number,
+            default: 0
+        }
     },
     {
         timestamps: true
+    }
+);
+
+// Prevent duplicate provider matches.
+matchSchema.index(
+    { provider: 1, providerMatchId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            providerMatchId: { $exists: true }
+        }
     }
 );
 

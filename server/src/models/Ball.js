@@ -9,9 +9,16 @@ const ballSchema = new mongoose.Schema(
             required: true
         },
 
+        // Internal sequence used by WebSocket replay.
         seq: {
             type: Number,
             required: true
+        },
+
+        // Original ID supplied by the cricket data provider.
+        providerId: {
+            type: String,
+            default: undefined
         },
 
         innings: {
@@ -19,6 +26,7 @@ const ballSchema = new mongoose.Schema(
             required: true
         },
 
+        // Zero-based over, consistent with the simulator.
         over: {
             type: Number,
             required: true
@@ -30,7 +38,6 @@ const ballSchema = new mongoose.Schema(
         },
 
         batter: String,
-
         bowler: String,
 
         batsmanRuns: {
@@ -69,16 +76,37 @@ const ballSchema = new mongoose.Schema(
         commentary: {
             type: String,
             default: ""
-        }
+        },
+
+        // Preserve provider-specific information when needed.
+        providerExtras: {
+            type: mongoose.Schema.Types.Mixed,
+            default: undefined
+        },
+
+        providerTime: Date
     },
     {
         timestamps: true
     }
 );
 
+// Every delivery in a match gets one internal sequence number.
 ballSchema.index(
     { matchId: 1, seq: 1 },
     { unique: true }
+);
+
+// A provider delivery can only be saved once per match.
+// Simulator deliveries have no providerId, so they are unaffected.
+ballSchema.index(
+    { matchId: 1, providerId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            providerId: { $exists: true }
+        }
+    }
 );
 
 const Ball = mongoose.model("Ball", ballSchema);

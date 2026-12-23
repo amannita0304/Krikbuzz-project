@@ -1,12 +1,17 @@
+
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
+import { scorePredictionsForOver } from "./predictionScoringService.js";
 
 const activeSimulators = new Map();
+
+const MAX_OVERS = 20;
+const MAX_LEGAL_BALLS = MAX_OVERS * 6;
+const MAX_WICKETS = 10;
 
 const generateDelivery = () => {
     const outcomes = [0, 0, 1, 1, 1, 2, 2, 3, 4, 6];
 
-    // Small chance of an extra
     const random = Math.random();
 
     if (random < 0.04) {
@@ -45,7 +50,10 @@ const generateDelivery = () => {
 
 export const startMatchSimulator = (matchId, broadcastBall) => {
     if (activeSimulators.has(matchId)) {
-        return { started: false, message: "Simulator already running." };
+        return {
+            started: false,
+            message: "Simulator already running."
+        };
     }
 
     let stopped = false;
@@ -68,9 +76,31 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                 return;
             }
 
+            // Never simulate a real API.SH match.
+            if (match.provider !== "simulator") {
+                stop();
+                console.log(
+                    `Simulator blocked for provider match: ${matchId}`
+                );
+                return;
+            }
+
+            if (
+                match.legalBalls >= MAX_LEGAL_BALLS ||
+                match.wickets >= MAX_WICKETS
+            ) {
+                await Match.updateOne(
+                    { _id: match._id, status: "live" },
+                    { $set: { status: "completed" } }
+                );
+
+                console.log(`Match ${matchId} completed.`);
+                stop();
+                return;
+            }
+
             const delivery = generateDelivery();
 
-            // Reserve a unique sequence number.
             const updatedMatch = await Match.findOneAndUpdate(
                 { _id: match._id, status: "live" },
                 { $inc: { lastSeq: 1 } },
@@ -87,6 +117,16 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
 
             const totalRuns =
                 delivery.batsmanRuns + delivery.extras;
+
+            const newLegalBalls =
+                match.legalBalls + (delivery.isLegal ? 1 : 0);
+
+            const newWickets =
+                match.wickets + (delivery.wicket ? 1 : 0);
+
+            const inningsCompleted =
+                newLegalBalls >= MAX_LEGAL_BALLS ||
+                newWickets >= MAX_WICKETS;
 
             const ball = await Ball.create({
                 matchId: match._id,
@@ -107,11 +147,8 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                     : `${totalRuns} run(s) scored.`
             });
 
-            const newLegalBalls =
-                match.legalBalls + (delivery.isLegal ? 1 : 0);
-
             await Match.updateOne(
-                { _id: match._id },
+                { _id: match._id, status: "live" },
                 {
                     $inc: {
                         runs: totalRuns,
@@ -120,17 +157,45 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                     $set: {
                         legalBalls: newLegalBalls,
                         currentOver: Math.floor(newLegalBalls / 6),
-                        currentBall: newLegalBalls % 6
+                        currentBall: newLegalBalls % 6,
+                        ...(inningsCompleted
+                            ? { status: "completed" }
+                            : {})
                     }
                 }
             );
 
-            // Broadcast only after the ball is stored.
             broadcastBall(matchId, ball);
 
             console.log(
                 `Match ${matchId} | Seq ${ball.seq} | ${over}.${ballNumber} | Runs ${totalRuns}`
             );
+
+            const overCompleted =
+                delivery.isLegal &&
+                newLegalBalls > 0 &&
+                newLegalBalls % 6 === 0;
+
+            if (overCompleted) {
+                await scorePredictionsForOver(
+                    match._id,
+                    match.currentInnings,
+                    over
+                );
+
+                console.log(
+                    `Predictions scored for over ${over + 1}`
+                );
+            }
+
+            if (inningsCompleted) {
+                console.log(
+                    `Innings completed: ${newLegalBalls} legal balls, ${newWickets} wickets.`
+                );
+
+                stop();
+                return;
+            }
 
         } catch (error) {
             console.error("Simulator error:", error.message);
@@ -143,8 +208,10 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
 
     activeSimulators.set(matchId, stop);
 
-    // First delivery after 3 seconds.
     timeout = setTimeout(run, 3000);
 
-    return { started: true, message: "Simulator started." };
+    return {
+        started: true,
+        message: "Simulator started."
+    };
 };
