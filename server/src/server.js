@@ -7,6 +7,7 @@ import connectDB from "./config/db.js";
 import { createWebSocketHub } from "./sockets/wsHub.js";
 import { startProviderSync } from "./services/providerSyncManager.js";
 
+
 dotenv.config();
 
 const PORT = process.env.PORT || 5000;
@@ -17,9 +18,15 @@ const startServer = async () => {
 
         const server = createServer(app);
 
-        const { broadcastBall } = createWebSocketHub(server);
+     const {
+              broadcastBall,
+              broadcastChat,
+              broadcastCommentary
+        } = createWebSocketHub(server);
 
-        app.locals.broadcastBall = broadcastBall;
+         app.locals.broadcastBall = broadcastBall;
+        app.locals.broadcastChat = broadcastChat;
+        app.locals.broadcastCommentary = broadcastCommentary;
 
         server.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);

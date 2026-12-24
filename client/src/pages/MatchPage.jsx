@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import { CalendarDays, MapPin } from "lucide-react";
 
@@ -7,6 +6,8 @@ import Scoreboard from "../components/Scoreboard";
 import RecentDeliveries from "../components/RecentDeliveries";
 import PredictionPanel from "../components/PredictionPanel";
 import BallFeed from "../components/BallFeed";
+import ChatPanel from "../components/ChatPanel";
+import CommentaryPanel from "../components/CommentaryPanel";
 import Navbar from "../components/Navbar";
 
 import { useAuth } from "../context/AuthContext";
@@ -132,10 +133,59 @@ const ProviderMatchDetails = ({ match }) => {
 };
 
 const LocalMatchDetails = ({ matchId }) => {
-    const { score, balls, connected, loading, error } =
-        useLiveMatch(matchId);
+    const {
+        score,
+        balls,
+        chatMessages,
+        setChatMessages,
+        commentaries,
+        connected,
+        loading,
+        error
+    } = useLiveMatch(matchId);
 
     const { user } = useAuth();
+
+    const [question, setQuestion] = useState("");
+    const [qaLoading, setQaLoading] = useState(false);
+    const [qaError, setQaError] = useState("");
+    const [qaHistory, setQaHistory] = useState(() => {
+    try {
+        const savedHistory = localStorage.getItem(
+            `krikbuzz-ai-chat-${matchId}`
+        );
+
+        return savedHistory ? JSON.parse(savedHistory) : [];
+    } catch (error) {
+        console.error("Failed to load AI chat history:", error);
+        return [];
+    }
+});
+
+useEffect(() => {
+    try {
+        localStorage.setItem(
+            `krikbuzz-ai-chat-${matchId}`,
+            JSON.stringify(qaHistory)
+        );
+    } catch (error) {
+        console.error("Failed to save AI chat history:", error);
+    }
+}, [qaHistory, matchId]);
+
+    const chatContainerRef = useRef(null);
+
+    // Scroll only inside the conversation container.
+    useEffect(() => {
+        const container = chatContainerRef.current;
+
+        if (container) {
+            container.scrollTo({
+                top: container.scrollHeight,
+                behavior: "smooth"
+            });
+        }
+    }, [qaHistory, qaLoading]);
 
     const [simulatorLoading, setSimulatorLoading] = useState(false);
     const [simulatorMessage, setSimulatorMessage] = useState("");
@@ -165,6 +215,47 @@ const LocalMatchDetails = ({ matchId }) => {
 
         } finally {
             setSimulatorLoading(false);
+        }
+    };
+
+    const handleAskQuestion = async (e) => {
+        e.preventDefault();
+
+        if (!question.trim() || qaLoading) return;
+
+        const currentQuestion = question.trim();
+
+        try {
+            setQaLoading(true);
+            setQaError("");
+
+            const response = await api.post(
+                `/matches/${matchId}/ask`,
+                {
+                    question: currentQuestion,
+                    conversationHistory: qaHistory.slice(-10)
+                }
+            );
+
+            const aiAnswer = response.data.answer;
+
+            setQaHistory((prev) => [
+                ...prev,
+                {
+                    question: currentQuestion,
+                    answer: aiAnswer
+                }
+            ].slice(-10));
+
+            setQuestion("");
+
+        } catch (error) {
+            setQaError(
+                error.response?.data?.message ||
+                "Unable to get an answer. Please try again."
+            );
+        } finally {
+            setQaLoading(false);
         }
     };
 
@@ -236,6 +327,120 @@ const LocalMatchDetails = ({ matchId }) => {
                 connected={connected}
             />
 
+            {/* AI Commentary */}
+            <CommentaryPanel commentaries={commentaries} />
+
+            {/* AI Match Assistant */}
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+
+                <div className="mb-4">
+                    <h2 className="text-lg font-bold text-gray-900">
+                        AI Match Assistant
+                    </h2>
+
+                    <p className="text-sm text-gray-500 mt-1">
+                        Ask anything about the ongoing match.
+                    </p>
+                </div>
+
+                {/* Independent Scrollable Conversation */}
+                <div
+                    ref={chatContainerRef}
+                    className="h-[350px] overflow-y-auto space-y-4 mb-5 pr-2 scroll-smooth"
+                >
+
+                    {qaHistory.length === 0 && (
+                        <div className="bg-gray-50 rounded-lg p-5 text-center">
+                            <p className="text-sm text-gray-500">
+                                Ask your first question to start a conversation
+                                with Krikbuzz AI.
+                            </p>
+                        </div>
+                    )}
+
+                    {qaHistory.map((item, index) => (
+                        <div key={index} className="space-y-3">
+
+                            {/* User Question */}
+                            <div className="flex justify-end">
+                                <div className="bg-blue-600 text-white rounded-2xl rounded-br-sm px-4 py-3 max-w-[85%]">
+                                    <p className="text-sm">
+                                        {item.question}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* AI Answer */}
+                            <div className="flex justify-start">
+                                <div className="bg-gray-100 text-gray-900 rounded-2xl rounded-bl-sm px-4 py-3 max-w-[85%]">
+                                    <p className="text-xs font-semibold text-blue-700 mb-1">
+                                        KRICKBUZZ AI
+                                    </p>
+
+                                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
+                                        {item.answer}
+                                    </p>
+                                </div>
+                            </div>
+
+                        </div>
+                    ))}
+
+                    {/* AI Loading Indicator */}
+                    {qaLoading && (
+                        <div className="flex justify-start">
+                            <div className="bg-gray-100 rounded-2xl px-4 py-3">
+                                <p className="text-sm text-blue-600">
+                                    Krikbuzz AI is thinking...
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                </div>
+
+                {/* Error */}
+                {qaError && (
+                    <div className="mb-4 bg-red-50 text-red-700 p-3 rounded-lg text-sm">
+                        {qaError}
+                    </div>
+                )}
+
+                {/* Question Input */}
+                <form onSubmit={handleAskQuestion} className="space-y-3">
+
+                    <textarea
+                        value={question}
+                        onChange={(e) => setQuestion(e.target.value)}
+                        placeholder="Example: What is India's current score?"
+                        maxLength={500}
+                        rows={2}
+                        disabled={qaLoading || !user}
+                        className="w-full border border-gray-300 rounded-lg p-3 text-sm text-gray-900 placeholder:text-gray-400 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+
+                    <div className="flex justify-between items-center gap-3">
+
+                        <p className="text-xs text-gray-400">
+                            {user
+                                ? "Answers are based on stored match data."
+                                : "Please log in to ask questions."}
+                        </p>
+
+                        <button
+                            type="submit"
+                            disabled={!question.trim() || qaLoading || !user}
+                            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 py-2 rounded-lg text-sm font-semibold transition"
+                        >
+                            {qaLoading ? "Thinking..." : "Ask AI"}
+                        </button>
+
+                    </div>
+
+                </form>
+
+            </div>
+
             {/* Match Content */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
@@ -256,6 +461,14 @@ const LocalMatchDetails = ({ matchId }) => {
                 </div>
 
             </div>
+
+            {/* Live Chat */}
+            <ChatPanel
+                matchId={matchId}
+                messages={chatMessages}
+                setMessages={setChatMessages}
+                user={user}
+            />
 
         </div>
     );

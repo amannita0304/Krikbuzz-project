@@ -8,6 +8,8 @@ import { startMatchSimulator } from "../services/matchSimulator.js";
 import Chat from "../models/Chat.js";
 import chatRateLimiter from "../middleware/chatRateLimiter.js";
 import { moderateMessage } from "../services/moderationService.js";
+import Commentary from "../models/Commentary.js";
+import generateMatchAnswer from "../services/matchQAService.js";
 
 const router = express.Router();
 
@@ -66,6 +68,10 @@ router.get("/:id", async (req, res) => {
     }
 });
 
+
+
+
+
 // ============================================
 // START MATCH SIMULATOR (ADMIN ONLY)
 // ============================================
@@ -105,10 +111,11 @@ router.post("/:id/simulate", protect, adminOnly, async (req, res) => {
             });
         }
 
-        const result = startMatchSimulator(
-            match.matchId,
-            broadcastBall
-        );
+   const result = startMatchSimulator(
+    match.matchId,
+    req.app.locals.broadcastBall,
+    req.app.locals.broadcastCommentary
+);
 
         if (!result.started) {
             return res.status(409).json({
@@ -229,6 +236,224 @@ router.get("/:id/score", async (req, res) => {
 
 
 
+// ============================================
+// AI MATCH Q&A
+// ============================================
+
+router.post("/:id/ask", protect, async (req, res) => {
+    try {
+        const { question, conversationHistory = [] } = req.body;
+
+        // 1. Validate question
+        if (
+            typeof question !== "string" ||
+            !question.trim() ||
+            question.trim().length > 500
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Question must contain 1-500 characters."
+            });
+        }
+
+        // 2. Validate conversation history
+        if (
+            !Array.isArray(conversationHistory) ||
+            conversationHistory.length > 10
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid conversation history."
+            });
+        }
+
+        const validHistory = conversationHistory.every(
+            (item) =>
+                item &&
+                typeof item.question === "string" &&
+                typeof item.answer === "string" &&
+                item.question.trim().length > 0 &&
+                item.question.length <= 500 &&
+                item.answer.trim().length > 0 &&
+                item.answer.length <= 1000
+        );
+
+        if (!validHistory) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid conversation history format."
+            });
+        }
+
+        // 3. Find match
+        const match = await Match.findOne({
+            matchId: req.params.id
+        });
+
+        if (!match) {
+            return res.status(404).json({
+                success: false,
+                message: "Match not found."
+            });
+        }
+
+        // 4. Fetch top run scorers
+        const topBatters = await Ball.aggregate([
+            {
+                $match: {
+                    matchId: match._id,
+                    innings: match.currentInnings,
+                    batter: { $nin: [null, ""] }
+                }
+            },
+            {
+                $group: {
+                    _id: "$batter",
+                    runs: { $sum: "$batsmanRuns" }
+                }
+            },
+            {
+                $sort: { runs: -1 }
+            },
+            {
+                $limit: 10
+            }
+        ]);
+
+        // 5. Fetch recent deliveries
+        const recentBalls = await Ball.find({
+            matchId: match._id,
+            innings: match.currentInnings
+        })
+            .sort({ seq: -1 })
+            .limit(30)
+            .select(
+                "seq over ballNumber batter bowler batsmanRuns extras totalRuns extraType wicket wicketType"
+            )
+            .lean();
+
+        recentBalls.reverse();
+
+        // 6. Prepare match context
+        const matchContext = {
+            teams: {
+                home: match.homeTeam,
+                away: match.awayTeam
+            },
+            status: match.status,
+            innings: match.currentInnings,
+            score: {
+                runs: match.runs,
+                wickets: match.wickets,
+                overs: `${match.currentOver}.${match.currentBall}`,
+                legalBalls: match.legalBalls
+            },
+            topBatters: topBatters.map((batter) => ({
+                name: batter._id,
+                runs: batter.runs
+            })),
+            recentDeliveries: recentBalls
+        };
+
+        // 7. Generate contextual AI answer
+        const answer = await generateMatchAnswer(
+            question.trim(),
+            matchContext,
+            conversationHistory.slice(-10)
+        );
+
+        return res.status(200).json({
+            success: true,
+            question: question.trim(),
+            answer
+        });
+
+    } catch (error) {
+        console.error("Match Q&A error:", error);
+
+        return res.status(503).json({
+            success: false,
+            message: "AI Match Q&A is temporarily unavailable."
+        });
+    }
+});
+
+
+
+// Get AI commentary history
+router.get("/:id/commentary", async (req, res) => {
+    try {
+        const match = await Match.findOne({
+            matchId: req.params.id
+        });
+
+        if (!match) {
+            return res.status(404).json({
+                success: false,
+                message: "Match not found"
+            });
+        }
+
+        const commentaries = await Commentary.find({
+            matchId: match._id
+        })
+            .sort({ seq: -1 })
+            .limit(50)
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            commentaries
+        });
+
+    } catch (error) {
+        console.error("Commentary history error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to load commentary history."
+        });
+    }
+});
+
+
+
+router.get("/:id/chat", async (req, res) => {
+    try {
+        const match = await Match.findOne({
+            matchId: req.params.id
+        });
+
+        if (!match) {
+            return res.status(404).json({
+                success: false,
+                message: "Match not found"
+            });
+        }
+
+        const chats = await Chat.find({
+            matchId: match._id
+        })
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            chats: chats.reverse()
+        });
+
+    } catch (error) {
+        console.error("Chat history error:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Unable to load chat history."
+        });
+    }
+});
+
+
 
 
 // ============================================
@@ -280,6 +505,12 @@ router.post(
                 name: req.user.name,
                 text: text.trim()
             });
+
+            const broadcastChat = req.app.locals.broadcastChat;
+
+if (broadcastChat) {
+    broadcastChat(match.matchId, message);
+}
 
             return res.status(201).json({
                 success: true,

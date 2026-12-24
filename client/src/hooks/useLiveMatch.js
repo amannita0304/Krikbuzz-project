@@ -5,6 +5,8 @@ import api from "../services/api";
 const useLiveMatch = (matchId, enabled = true) => {
     const [score, setScore] = useState(null);
     const [balls, setBalls] = useState([]);
+    const [chatMessages, setChatMessages] = useState([]);
+    const [commentaries, setCommentaries] = useState([]);
     const [connected, setConnected] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -25,19 +27,25 @@ const useLiveMatch = (matchId, enabled = true) => {
 
         lastSeqRef.current = 0;
 
-        // Reset state when switching matches
         setLoading(true);
         setScore(null);
         setBalls([]);
+        setChatMessages([]);
+        setCommentaries([]);
         setError("");
         setConnected(false);
 
         const loadMatch = async () => {
             try {
-                const [scoreResponse, ballsResponse] = await Promise.all([
-                    api.get(`/matches/${matchId}/score`),
-                    api.get(`/matches/${matchId}/balls?since=0`)
-                ]);
+                const [
+    scoreResponse,
+    ballsResponse,
+    commentaryResponse
+] = await Promise.all([
+    api.get(`/matches/${matchId}/score`),
+    api.get(`/matches/${matchId}/balls?since=0`),
+    api.get(`/matches/${matchId}/commentary`)
+]);
 
                 if (!shouldReconnect) return;
 
@@ -51,6 +59,10 @@ const useLiveMatch = (matchId, enabled = true) => {
                 lastSeqRef.current = latestSeq;
 
                 setScore(scoreResponse.data.score);
+
+                setCommentaries(
+    commentaryResponse.data.commentaries || []
+);
 
                 setBalls(
                     [...fetchedBalls]
@@ -97,6 +109,49 @@ const useLiveMatch = (matchId, enabled = true) => {
                 try {
                     const message = JSON.parse(event.data);
 
+                    // Handle live chat messages
+                    if (message.type === "chat") {
+                        const newMessage = message.chat;
+
+                        if (!newMessage?._id) return;
+
+                        setChatMessages((previous) => {
+                            if (
+                                previous.some(
+                                    (chat) => chat._id === newMessage._id
+                                )
+                            ) {
+                                return previous;
+                            }
+
+                            return [...previous, newMessage].slice(-100);
+                        });
+
+                        return;
+                    }
+
+                    // Handle AI commentary
+                    if (message.type === "commentary") {
+                        const newCommentary = message.commentary;
+
+                        if (!newCommentary?._id) return;
+
+                        setCommentaries((previous) => {
+                            if (
+                                previous.some(
+                                    (item) => item._id === newCommentary._id
+                                )
+                            ) {
+                                return previous;
+                            }
+
+                            return [newCommentary, ...previous].slice(0, 50);
+                        });
+
+                        return;
+                    }
+
+                    // Handle live ball updates
                     if (message.type !== "ball") return;
 
                     const newBall = message.ball;
@@ -181,6 +236,9 @@ const useLiveMatch = (matchId, enabled = true) => {
     return {
         score,
         balls,
+        chatMessages,
+        setChatMessages,
+        commentaries,
         connected,
         loading,
         error

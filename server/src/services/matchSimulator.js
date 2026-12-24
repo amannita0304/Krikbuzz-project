@@ -4,10 +4,12 @@ import Ball from "../models/Ball.js";
 import { scoreCompletedOver } from "./predictionScoringService.js";
 
 const activeSimulators = new Map();
+import { generateAndSaveCommentary } from "./commentaryPipeline.js";
 
 const MAX_OVERS = 20;
 const MAX_LEGAL_BALLS = MAX_OVERS * 6;
 const MAX_WICKETS = 10;
+const TEST_MAX_DELIVERIES = 1;
 
 const generateDelivery = () => {
     const outcomes = [0, 0, 1, 1, 1, 2, 2, 3, 4, 6];
@@ -48,7 +50,7 @@ const generateDelivery = () => {
     };
 };
 
-export const startMatchSimulator = (matchId, broadcastBall) => {
+export const startMatchSimulator = (matchId, broadcastBall, broadcastCommentary) => {
     if (activeSimulators.has(matchId)) {
         return {
             started: false,
@@ -58,6 +60,7 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
 
     let stopped = false;
     let timeout;
+    let testDeliveries = 0;
 
     const stop = () => {
         stopped = true;
@@ -98,6 +101,17 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                 stop();
                 return;
             }
+
+    if (testDeliveries >= TEST_MAX_DELIVERIES) {
+    console.log("One-delivery test completed. Stopping simulator.");
+    stop();
+    return;
+}
+
+testDeliveries++;
+
+            
+
 
             const delivery = generateDelivery();
 
@@ -147,26 +161,34 @@ export const startMatchSimulator = (matchId, broadcastBall) => {
                     : `${totalRuns} run(s) scored.`
             });
 
-            await Match.updateOne(
-                { _id: match._id, status: "live" },
-                {
-                    $inc: {
-                        runs: totalRuns,
-                        wickets: delivery.wicket ? 1 : 0
-                    },
-                    $set: {
-                        legalBalls: newLegalBalls,
-                        currentOver: Math.floor(newLegalBalls / 6),
-                        currentBall: newLegalBalls % 6,
-                        ...(inningsCompleted
-                            ? { status: "completed" }
-                            : {})
-                    }
-                }
-            );
+        const finalMatch = await Match.findOneAndUpdate(
+    { _id: match._id, status: "live" },
+    {
+        $inc: {
+            runs: totalRuns,
+            wickets: delivery.wicket ? 1 : 0
+        },
+        $set: {
+            legalBalls: newLegalBalls,
+            currentOver: Math.floor(newLegalBalls / 6),
+            currentBall: newLegalBalls % 6,
+            ...(inningsCompleted
+                ? { status: "completed" }
+                : {})
+        }
+    },
+    { new: true }
+);
 
             // Broadcast the saved delivery.
             broadcastBall(matchId, ball);
+            // Generate AI commentary without blocking live match updates.
+                  generateAndSaveCommentary(
+    ball,
+    finalMatch,
+    // Pass the broadcaster into the pipeline.
+    broadcastCommentary
+);
 
             console.log(
                 `Match ${matchId} | Seq ${ball.seq} | ${over}.${ballNumber} | Runs ${totalRuns}`
