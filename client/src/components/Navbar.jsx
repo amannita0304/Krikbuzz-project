@@ -31,12 +31,12 @@ function Navbar() {
                         Live Matches
                     </Link>
 
-                    <Link to="/" className="hover:text-green-400">
-                        Predictions
-                    </Link>
+                    <Link to="/match/prediction-test" className="hover:text-green-400">
+                 Predictions
+                      </Link>
 
-                    <Link to="/" className="hover:text-green-400">
-                        Leaderboard
+                     <Link to="/leaderboard" className="hover:text-green-400">
+                 Leaderboard
                     </Link>
                 </div>
 

@@ -1,84 +1,60 @@
-
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Activity, CalendarDays, ChevronRight } from "lucide-react";
 import Navbar from "../components/Navbar";
 import api from "../services/api";
 
-
-const getMatchTime = (startTime, statusText) => {
-    if (!startTime) return statusText || "Time not available";
-
-    const date = new Date(startTime);
-
-    if (Number.isNaN(date.getTime())) {
-        return statusText || "Time not available";
-    }
-
-    const formatted = date.toLocaleString("en-IN", {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: true,
-        timeZone: "Asia/Kolkata"
-    });
-
-    if (date.getTime() < Date.now()) {
-        return `Scheduled: ${formatted} · Awaiting provider update`;
-    }
-
-    return `Starts: ${formatted} IST`;
-};
-
 function MatchCard({ match, onClick }) {
-    const teams = match.teams || [];
+    const isLive = match.status === "live";
 
     return (
         <button
             onClick={onClick}
             className="w-full rounded-xl border border-slate-700 bg-[#111a2b] p-5 text-left transition hover:border-green-500"
         >
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-5 flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    {match.series?.name || match.format || "Cricket"}
+                    {match.provider === "simulator" ? "Practice Match" : "Cricket"}
                 </span>
 
-                <span className="rounded-full bg-slate-700 px-3 py-1 text-xs text-slate-200">
-                    {getMatchTime(match.start_time, match.status_text)}
+                <span className={`rounded-full px-3 py-1 text-xs ${
+                    isLive
+                        ? "bg-red-500/15 text-red-400"
+                        : "bg-slate-700 text-slate-300"
+                }`}>
+                    {isLive ? "● LIVE" : "UPCOMING"}
                 </span>
             </div>
 
-            <div className="space-y-4">
-                {teams.map((item) => (
-                    <div
-                        key={item.team.id}
-                        className="flex items-center justify-between"
-                    >
-                        <div className="flex items-center gap-3">
-                            {item.team.logo && (
-                                <img
-                                    src={item.team.logo}
-                                    alt=""
-                                    className="h-8 w-8 object-contain"
-                                />
-                            )}
+            <div className="space-y-5">
+                <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">
+                        {match.homeTeam}
+                    </span>
 
-                            <span className="font-semibold text-white">
-                                {item.team.name}
-                            </span>
-                        </div>
-
-                        <span className="text-sm text-slate-400">
-                            {item.score || ""}
+                    {isLive && (
+                        <span className="text-sm font-bold text-white">
+                            {match.runs}/{match.wickets}
                         </span>
-                    </div>
-                ))}
+                    )}
+                </div>
+
+                <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">
+                        {match.awayTeam}
+                    </span>
+
+                    <span className="text-sm text-slate-400">
+                        {isLive
+                            ? `${Math.floor((match.legalBalls || 0) / 6)}.${(match.legalBalls || 0) % 6} Overs`
+                            : ""}
+                    </span>
+                </div>
             </div>
 
             <div className="mt-5 flex items-center justify-between border-t border-slate-700 pt-4">
                 <span className="text-xs text-slate-400">
-                    {match.ground?.name || "Venue TBA"}
+                    {isLive ? "Match in progress" : "Fixture"}
                 </span>
 
                 <ChevronRight size={18} className="text-green-400" />
@@ -100,15 +76,26 @@ function HomePage() {
 
         const fetchMatches = async () => {
             try {
-                const [liveResponse, upcomingResponse] = await Promise.all([
-                    api.get("/matches/live"),
-                    api.get("/matches/upcoming")
-                ]);
+                const response = await api.get("/matches");
 
                 if (!active) return;
 
-                setLiveMatches(liveResponse.data.matches || []);
-                setUpcomingMatches(upcomingResponse.data.matches || []);
+                const matches = response.data.matches || [];
+
+                // Show simulator matches only.
+                // Old provider records may have stale live statuses.
+                const localMatches = matches.filter(
+                    (match) => match.provider === "simulator"
+                );
+
+                setLiveMatches(
+                    localMatches.filter((match) => match.status === "live")
+                );
+
+                setUpcomingMatches(
+                    localMatches.filter((match) => match.status === "upcoming")
+                );
+
                 setError("");
             } catch (err) {
                 if (!active) return;
@@ -128,9 +115,7 @@ function HomePage() {
     }, []);
 
     const openMatch = (match) => {
-        navigate(`/match/apish-${match.id}`, {
-            state: { providerMatch: match }
-        });
+        navigate(`/match/${match.matchId}`);
     };
 
     return (
@@ -178,15 +163,12 @@ function HomePage() {
                                     <p className="font-semibold">
                                         No covered live matches right now.
                                     </p>
-                                    <p className="mt-2 text-sm text-slate-400">
-                                        Upcoming fixtures are available below.
-                                    </p>
                                 </div>
                             ) : (
                                 <div className="grid gap-5 md:grid-cols-2">
                                     {liveMatches.map((match) => (
                                         <MatchCard
-                                            key={match.id}
+                                            key={match.matchId}
                                             match={match}
                                             onClick={() => openMatch(match)}
                                         />
@@ -214,7 +196,7 @@ function HomePage() {
                                 <div className="grid gap-5 md:grid-cols-2">
                                     {upcomingMatches.map((match) => (
                                         <MatchCard
-                                            key={match.id}
+                                            key={match.matchId}
                                             match={match}
                                             onClick={() => openMatch(match)}
                                         />

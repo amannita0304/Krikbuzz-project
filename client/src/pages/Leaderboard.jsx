@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Trophy, RefreshCw, Medal } from "lucide-react";
 import Navbar from "../components/Navbar";
 import api from "../services/api";
@@ -7,18 +6,25 @@ import api from "../services/api";
 function Leaderboard() {
     const [leaderboard, setLeaderboard] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState("");
 
     const matchId = "prediction-test";
 
-    const fetchLeaderboard = async () => {
+    const fetchLeaderboard = useCallback(async (showRefresh = false) => {
         try {
             setError("");
+
+            if (showRefresh) {
+                setRefreshing(true);
+            }
+
             const response = await api.get(
                 `/matches/${matchId}/leaderboard`
             );
 
             setLeaderboard(response.data.leaderboard || []);
+
         } catch (err) {
             setError(
                 err.response?.data?.message ||
@@ -26,16 +32,19 @@ function Leaderboard() {
             );
         } finally {
             setLoading(false);
+            setRefreshing(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         fetchLeaderboard();
 
-        const interval = setInterval(fetchLeaderboard, 10000);
+        const interval = setInterval(() => {
+            fetchLeaderboard();
+        }, 10000);
 
         return () => clearInterval(interval);
-    }, []);
+    }, [fetchLeaderboard]);
 
     return (
         <div className="min-h-screen bg-slate-950 text-white">
@@ -61,11 +70,15 @@ function Leaderboard() {
                     </div>
 
                     <button
-                        onClick={fetchLeaderboard}
-                        className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg"
+                        onClick={() => fetchLeaderboard(true)}
+                        disabled={refreshing}
+                        className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-4 py-2 rounded-lg"
                     >
-                        <RefreshCw size={17} />
-                        Refresh
+                        <RefreshCw
+                            size={17}
+                            className={refreshing ? "animate-spin" : ""}
+                        />
+                        {refreshing ? "Refreshing..." : "Refresh"}
                     </button>
                 </div>
 
