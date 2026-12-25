@@ -1,13 +1,6 @@
-
-import {
-    createContext,
-    useContext,
-    useState
-} from "react";
-
+import { useState } from "react";
+import AuthContext from "./AuthContextObject.js";
 import api from "../services/api";
-
-const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(() => {
@@ -21,7 +14,6 @@ export const AuthProvider = ({ children }) => {
 
     const [loading, setLoading] = useState(false);
 
-    // Login
     const login = async (email, password) => {
         setLoading(true);
 
@@ -40,7 +32,6 @@ export const AuthProvider = ({ children }) => {
             setUser(user);
 
             return { success: true };
-
         } catch (error) {
             return {
                 success: false,
@@ -53,7 +44,6 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
-    // Signup
     const signup = async (name, email, password) => {
         setLoading(true);
 
@@ -73,7 +63,6 @@ export const AuthProvider = ({ children }) => {
             setUser(user);
 
             return { success: true };
-
         } catch (error) {
             return {
                 success: false,
@@ -86,7 +75,6 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
-    // Logout
     const logout = () => {
         localStorage.removeItem("token");
         localStorage.removeItem("user");
@@ -110,8 +98,4 @@ export const AuthProvider = ({ children }) => {
             {children}
         </AuthContext.Provider>
     );
-};
-
-export const useAuth = () => {
-    return useContext(AuthContext);
 };

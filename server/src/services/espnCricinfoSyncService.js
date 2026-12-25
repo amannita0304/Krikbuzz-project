@@ -2,6 +2,7 @@
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
 import { getMatchCommentary } from "./espnCricinfoService.js";
+import { scoreCompletedOver } from "./predictionScoringService.js";
 
 const getExtraDetails = (extras = {}) => {
     const wides = Number(extras.wides || 0);
@@ -23,13 +24,10 @@ const getExtraDetails = (extras = {}) => {
 };
 
 const getPlayerNames = (title = "") => {
-    const parts = title.split(/\s+to\s+/i);
+    const parts = String(title).split(/\s+to\s+/i);
 
     if (parts.length !== 2) {
-        return {
-            bowler: "",
-            batter: ""
-        };
+        return { bowler: "", batter: "" };
     }
 
     return {
@@ -39,20 +37,47 @@ const getPlayerNames = (title = "") => {
 };
 
 const parseScore = (score = "") => {
-    const match = String(score).match(/(\d+)\s*\/\s*(\d+)/);
+    const result = String(score).match(/(\d+)\s*\/\s*(\d+)/);
 
-    if (!match) return null;
+    if (!result) return null;
 
     return {
-        runs: Number(match[1]),
-        wickets: Number(match[2])
+        runs: Number(result[1]),
+        wickets: Number(result[2])
     };
+};
+
+const parseBoolean = (value) => {
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value === 1;
+
+    if (typeof value === "string") {
+        return ["true", "1", "yes"].includes(value.toLowerCase());
+    }
+
+    return false;
+};
+
+const isMatchResultCommentary = (comment = "") => {
+    const text = String(comment).toLowerCase();
+
+    return (
+        /\bwin(?:s)? by \d+ runs?\b/.test(text) ||
+        /\bwin(?:s)? by \d+ wickets?\b/.test(text) ||
+        /\bwon by \d+ runs?\b/.test(text) ||
+        /\bwon by \d+ wickets?\b/.test(text) ||
+        /\bmatch tied\b/.test(text) ||
+        /\bmatch drawn\b/.test(text) ||
+        /\bmatch abandoned\b/.test(text) ||
+        /\bno result\b/.test(text)
+    );
 };
 
 export const syncProviderMatch = async (
     localMatchId,
     providerMatchId,
-    broadcastBall
+    broadcastBall,
+    commentaryResponse = null
 ) => {
     const match = await Match.findOne({
         matchId: localMatchId,
@@ -64,43 +89,87 @@ export const syncProviderMatch = async (
         throw new Error(`Provider match not found: ${localMatchId}`);
     }
 
-    const response = await getMatchCommentary(providerMatchId);
-    const comments = response.comments || [];
+    // Reuse the response supplied by providerRoutes.
+    // Fetch independently only when no response was supplied.
+    const response =
+        commentaryResponse ??
+        await getMatchCommentary(providerMatchId);
+
+    const comments = response?.comments || [];
 
     if (!comments.length) {
         return {
             received: 0,
             saved: 0,
-            duplicates: 0
+            duplicates: 0,
+            scoredOvers: 0
         };
     }
 
-    // API.SH returns newest first. Provider IDs increase chronologically
-    // in the sample feed we tested.
     const chronologicalComments = [...comments].sort(
         (a, b) => Number(a.id) - Number(b.id)
     );
 
-    let saved = 0;
-    let duplicates = 0;
-
-    for (const item of chronologicalComments) {
-        const providerId = String(item.id);
-
-        if (!item.id || !Number.isInteger(Number(item.inning))) {
-            continue;
+    // Ignore invalid deliveries before querying MongoDB.
+    const validComments = chronologicalComments.filter((item) => {
+        if (
+            !item.id ||
+            !Number.isInteger(Number(item.inning))
+        ) {
+            return false;
         }
 
-        // Avoid saving a delivery more than once.
-        const alreadyExists = await Ball.exists({
-            matchId: match._id,
-            providerId
-        });
+        const over = Number(item.over) - 1;
+        const ballNumber = Number(item.ball);
 
-        if (alreadyExists) {
+        return (
+            Number.isInteger(over) &&
+            over >= 0 &&
+            Number.isInteger(ballNumber) &&
+            ballNumber >= 1
+        );
+    });
+
+    // Fetch existing provider IDs in one query instead of
+    // executing Ball.exists() separately for every delivery.
+    const providerIds = [
+        ...new Set(validComments.map((item) => String(item.id)))
+    ];
+
+    const existingBalls = providerIds.length
+        ? await Ball.find({
+            matchId: match._id,
+            providerId: { $in: providerIds }
+        })
+            .select("providerId")
+            .lean()
+        : [];
+
+    const knownProviderIds = new Set(
+        existingBalls.map((ball) => String(ball.providerId))
+    );
+
+    let saved = 0;
+    let duplicates = 0;
+    let scoredOvers = 0;
+
+    let currentInnings = match.currentInnings;
+    let legalBalls = match.legalBalls;
+
+    for (const item of validComments) {
+        const providerId = String(item.id);
+
+        // Already stored in MongoDB or already processed
+        // during this sync.
+        if (knownProviderIds.has(providerId)) {
             duplicates++;
             continue;
         }
+
+        const innings = Number(item.inning);
+        const providerOver = Number(item.over);
+        const ballNumber = Number(item.ball);
+        const over = providerOver - 1;
 
         const { extraType, isLegal } = getExtraDetails(item.extras);
         const { batter, bowler } = getPlayerNames(item.title);
@@ -109,24 +178,24 @@ export const syncProviderMatch = async (
         const totalRuns = Number(item.runs ?? batsmanRuns);
         const extras = Math.max(0, totalRuns - batsmanRuns);
 
-        // Provider overs are one-based; our model uses zero-based overs.
-        const providerOver = Number(item.over);
-        const over = providerOver - 1;
+        const wicket = parseBoolean(item.is_wicket);
+        const score = parseScore(item.score);
 
-        if (
-            !Number.isInteger(over) ||
-            over < 0 ||
-            !Number.isInteger(Number(item.ball)) ||
-            Number(item.ball) < 1
-        ) {
-            continue;
+        if (innings !== currentInnings) {
+            currentInnings = innings;
+            legalBalls = 0;
         }
 
-        // Reserve the next local sequence number.
+        const previousLegalBalls = legalBalls;
+
+        if (isLegal) {
+            legalBalls++;
+        }
+
         const updatedMatch = await Match.findOneAndUpdate(
             { _id: match._id },
             { $inc: { lastSeq: 1 } },
-            { returnDocument: "after" }
+            { new: true }
         );
 
         if (!updatedMatch) {
@@ -140,9 +209,9 @@ export const syncProviderMatch = async (
                 matchId: match._id,
                 seq: updatedMatch.lastSeq,
                 providerId,
-                innings: Number(item.inning),
+                innings,
                 over,
-                ballNumber: Number(item.ball),
+                ballNumber,
                 batter,
                 bowler,
                 batsmanRuns,
@@ -150,15 +219,18 @@ export const syncProviderMatch = async (
                 extraType,
                 totalRuns,
                 isLegal,
-                wicket: Boolean(item.is_wicket),
+                wicket,
                 wicketType: item.dismissal || "",
                 commentary: item.comment || "",
                 providerExtras: item.extras || {},
-                providerTime: item.time ? new Date(item.time) : undefined
+                providerTime: item.time
+                    ? new Date(item.time)
+                    : undefined
             });
         } catch (error) {
-            // A duplicate-key error can happen if two syncs overlap.
             if (error.code === 11000) {
+                legalBalls = previousLegalBalls;
+                knownProviderIds.add(providerId);
                 duplicates++;
                 continue;
             }
@@ -166,13 +238,13 @@ export const syncProviderMatch = async (
             throw error;
         }
 
-        // Update the current innings scoreboard using the provider score.
-        const score = parseScore(item.score);
+        knownProviderIds.add(providerId);
 
         const updateFields = {
-            currentInnings: Number(item.inning),
-            currentOver: over,
-            currentBall: Number(item.ball)
+            currentInnings: innings,
+            currentOver: Math.floor(legalBalls / 6),
+            currentBall: legalBalls % 6,
+            legalBalls
         };
 
         if (score) {
@@ -180,26 +252,63 @@ export const syncProviderMatch = async (
             updateFields.wickets = score.wickets;
         }
 
+        if (isMatchResultCommentary(item.comment)) {
+            updateFields.status = "completed";
+            updateFields.statusText = item.comment;
+            updateFields.endTime = item.time
+                ? new Date(item.time)
+                : new Date();
+        }
+
         await Match.updateOne(
             { _id: match._id },
             { $set: updateFields }
         );
 
-        // Broadcast only after persistence.
         if (broadcastBall) {
             broadcastBall(localMatchId, ball);
         }
 
         saved++;
+
+        const overCompleted =
+            isLegal &&
+            previousLegalBalls > 0 &&
+            previousLegalBalls % 6 === 5;
+
+        if (overCompleted) {
+            const scoringResult = await scoreCompletedOver({
+                matchObjectId: match._id,
+                innings,
+                over
+            });
+
+            if (scoringResult.completed) {
+                scoredOvers++;
+
+                console.log(
+                    `Provider predictions scored | ` +
+                    `Innings ${innings} | Over ${over + 1} | ` +
+                    `Runs: ${scoringResult.totalRuns} | ` +
+                    `Bucket: ${scoringResult.actualBucket} | ` +
+                    `Predictions: ${scoringResult.scored}`
+                );
+            }
+        }
     }
 
     console.log(
-        `API.SH sync | ${localMatchId} | Received: ${comments.length} | Saved: ${saved} | Duplicates: ${duplicates}`
+        `API.SH sync | ${localMatchId} | ` +
+        `Received: ${comments.length} | ` +
+        `Saved: ${saved} | ` +
+        `Duplicates: ${duplicates} | ` +
+        `Scored overs: ${scoredOvers}`
     );
 
     return {
         received: comments.length,
         saved,
-        duplicates
+        duplicates,
+        scoredOvers
     };
 };

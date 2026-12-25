@@ -4,6 +4,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 import authRoutes from "./routes/authRoutes.js";
 import matchRoutes from "./routes/matchRoutes.js";
+import providerRoutes from "./routes/providerRoutes.js";
 
 
 
@@ -35,6 +36,9 @@ app.get("/api/health", (req, res) => {
 // Match routes
 app.use("/api/matches", matchRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/provider", providerRoutes);
+
+
 
 // Handle unknown routes
 app.use((req, res) => {

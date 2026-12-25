@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 
 const matchSchema = new mongoose.Schema(
     {
-        // Public ID used in API routes and WebSocket connections.
+        // Internal public match ID.
         matchId: {
             type: String,
             required: true,
@@ -20,58 +20,83 @@ const matchSchema = new mongoose.Schema(
             required: true
         },
 
+        // Match lifecycle status.
         status: {
             type: String,
             enum: ["live", "completed", "upcoming"],
-            default: "live"
+            default: "upcoming"
         },
 
-        // demo = simulator; apish = real provider feed.
+        // Match data source.
         provider: {
             type: String,
             enum: ["simulator", "apish"],
             default: "simulator"
         },
 
-        // Original match ID from API.SH.
+        // External provider match ID.
         providerMatchId: {
             type: String,
             default: undefined
         },
 
-        currentInnings: {
-            type: Number,
-            default: 1
+        // Match metadata.
+        format: { type: String, default: "" },
+        seriesName: { type: String, default: "" },
+        season: { type: String, default: "" },
+        venue: { type: String, default: "" },
+        city: { type: String, default: "" },
+        country: { type: String, default: "" },
+        matchTitle: { type: String, default: "" },
+        providerUrl: { type: String, default: "" },
+        startTime: { type: Date, default: null },
+        endTime: { type: Date, default: null },
+        statusText: { type: String, default: "" },
+
+        // Simulator / local match scoring fields.
+        currentInnings: { type: Number, default: 1 },
+        currentOver: { type: Number, default: 0 },
+        currentBall: { type: Number, default: 0 },
+        runs: { type: Number, default: 0 },
+        wickets: { type: Number, default: 0 },
+        legalBalls: { type: Number, default: 0 },
+        lastSeq: { type: Number, default: 0 },
+
+        inningsScores: {
+            type: [mongoose.Schema.Types.Mixed],
+            default: []
         },
 
-        currentOver: {
-            type: Number,
-            default: 0
+        toss: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
         },
 
-        currentBall: {
-            type: Number,
-            default: 0
+        // Cached provider commentary.
+        providerCommentary: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
         },
 
-        runs: {
-            type: Number,
-            default: 0
+        providerCommentaryFetched: {
+            type: Boolean,
+            default: false
         },
 
-        wickets: {
-            type: Number,
-            default: 0
+        providerCommentaryFetchedAt: {
+            type: Date,
+            default: null
         },
 
-        legalBalls: {
-            type: Number,
-            default: 0
+        // Cached provider Playing XI / squads.
+        providerSquads: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
         },
 
-        lastSeq: {
-            type: Number,
-            default: 0
+        providerSquadsFetchedAt: {
+            type: Date,
+            default: null
         }
     },
     {
@@ -79,9 +104,13 @@ const matchSchema = new mongoose.Schema(
     }
 );
 
-// Prevent duplicate provider matches.
+
+// Unique provider match ID when it exists.
 matchSchema.index(
-    { provider: 1, providerMatchId: 1 },
+    {
+        provider: 1,
+        providerMatchId: 1
+    },
     {
         unique: true,
         partialFilterExpression: {
@@ -89,6 +118,15 @@ matchSchema.index(
         }
     }
 );
+
+
+// Efficient provider match filtering and sorting.
+matchSchema.index({
+    provider: 1,
+    status: 1,
+    startTime: 1
+});
+
 
 const Match = mongoose.model("Match", matchSchema);
 

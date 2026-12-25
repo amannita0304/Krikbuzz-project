@@ -1,65 +1,98 @@
 
+import Match from "../models/Match.js";
 import { syncProviderMatch } from "./espnCricinfoSyncService.js";
 
 const activeSyncs = new Map();
 
-export const startProviderSync = ({
-    localMatchId,
-    providerMatchId,
-    broadcastBall,
-    intervalMs = 120000
-}) => {
-    if (activeSyncs.has(localMatchId)) {
-        console.log(`Provider sync already running: ${localMatchId}`);
+let managerInterval = null;
+let managerRunning = false;
+
+const syncOneMatch = async (match, broadcastBall) => {
+    const key = match.matchId;
+
+    if (activeSyncs.get(key)?.syncing) {
         return;
     }
 
-    let syncing = false;
+    activeSyncs.set(key, {
+        syncing: true
+    });
 
-    const sync = async () => {
-        if (syncing) return;
+    try {
+        const result = await syncProviderMatch(
+            match.matchId,
+            match.providerMatchId,
+            broadcastBall
+        );
 
-        syncing = true;
-
-        try {
-            const result = await syncProviderMatch(
-                localMatchId,
-                providerMatchId,
-                broadcastBall
+        if (result.saved > 0) {
+            console.log(
+                `Provider sync | ${key} | ${result.saved} new deliveries`
             );
-
-            if (result.saved > 0) {
-                console.log(
-                    `Provider sync broadcast: ${result.saved} new deliveries`
-                );
-            }
-        } catch (error) {
-            console.error(
-                `Provider sync failed (${localMatchId}):`,
-                error.message
-            );
-        } finally {
-            syncing = false;
         }
-    };
-
-    // Fetch immediately, then poll periodically.
-    sync();
-
-    const interval = setInterval(sync, intervalMs);
-
-    activeSyncs.set(localMatchId, interval);
-
-    console.log(`Provider sync started: ${localMatchId}`);
+    } catch (error) {
+        console.error(
+            `Provider sync failed (${key}):`,
+            error.message
+        );
+    } finally {
+        activeSyncs.set(key, {
+            syncing: false
+        });
+    }
 };
 
-export const stopProviderSync = (localMatchId) => {
-    const interval = activeSyncs.get(localMatchId);
+export const syncAllProviderMatches = async (broadcastBall) => {
+    if (managerRunning) return;
 
-    if (!interval) return;
+    managerRunning = true;
 
-    clearInterval(interval);
-    activeSyncs.delete(localMatchId);
+    try {
+        const matches = await Match.find({
+            provider: "apish",
+            status: "live",
+            providerMatchId: { $exists: true, $ne: null }
+        }).lean();
 
-    console.log(`Provider sync stopped: ${localMatchId}`);
+        await Promise.all(
+            matches.map((match) =>
+                syncOneMatch(match, broadcastBall)
+            )
+        );
+    } catch (error) {
+        console.error("Provider manager error:", error.message);
+    } finally {
+        managerRunning = false;
+    }
+};
+
+export const startProviderSync = ({
+    broadcastBall,
+    intervalMs = 120000
+}) => {
+    if (managerInterval) {
+        console.log("Provider sync manager already running.");
+        return;
+    }
+
+    // Run once immediately.
+    syncAllProviderMatches(broadcastBall);
+
+    managerInterval = setInterval(() => {
+        syncAllProviderMatches(broadcastBall);
+    }, intervalMs);
+
+    console.log(
+        `Multi-match provider sync started. Interval: ${intervalMs}ms`
+    );
+};
+
+export const stopProviderSync = () => {
+    if (managerInterval) {
+        clearInterval(managerInterval);
+        managerInterval = null;
+    }
+
+    activeSyncs.clear();
+    console.log("Provider sync manager stopped.");
 };

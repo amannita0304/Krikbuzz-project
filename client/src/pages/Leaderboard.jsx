@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from "react";
 import { Trophy, RefreshCw, Medal } from "lucide-react";
 import Navbar from "../components/Navbar";
@@ -13,8 +14,6 @@ function Leaderboard() {
 
     const fetchLeaderboard = useCallback(async (showRefresh = false) => {
         try {
-            setError("");
-
             if (showRefresh) {
                 setRefreshing(true);
             }
@@ -24,7 +23,7 @@ function Leaderboard() {
             );
 
             setLeaderboard(response.data.leaderboard || []);
-
+            setError("");
         } catch (err) {
             setError(
                 err.response?.data?.message ||
@@ -37,13 +36,44 @@ function Leaderboard() {
     }, []);
 
     useEffect(() => {
-        fetchLeaderboard();
+        let active = true;
+
+        const loadLeaderboard = async () => {
+            try {
+                const response = await api.get(
+                    `/matches/${matchId}/leaderboard`
+                );
+
+                if (!active) return;
+
+                setLeaderboard(response.data.leaderboard || []);
+                setError("");
+            } catch (err) {
+                if (!active) return;
+
+                setError(
+                    err.response?.data?.message ||
+                    "Unable to load leaderboard."
+                );
+            } finally {
+                if (active) {
+                    setLoading(false);
+                }
+            }
+        };
+
+        loadLeaderboard();
 
         const interval = setInterval(() => {
-            fetchLeaderboard();
+            if (active) {
+                fetchLeaderboard();
+            }
         }, 10000);
 
-        return () => clearInterval(interval);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
     }, [fetchLeaderboard]);
 
     return (

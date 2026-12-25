@@ -3,53 +3,220 @@ import { useEffect, useRef, useState } from "react";
 import api from "../services/api";
 
 const useLiveMatch = (matchId, enabled = true) => {
-    const [score, setScore] = useState(null);
-    const [balls, setBalls] = useState([]);
-    const [chatMessages, setChatMessages] = useState([]);
-    const [commentaries, setCommentaries] = useState([]);
-    const [connected, setConnected] = useState(false);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState("");
+    const [state, setState] = useState({
+        score: null,
+        balls: [],
+        chatMessages: [],
+        commentaries: [],
+        connected: false,
+        loading: Boolean(enabled && matchId),
+        error: ""
+    });
 
     const lastSeqRef = useRef(0);
 
     useEffect(() => {
         if (!enabled || !matchId) {
-            setLoading(false);
-            setConnected(false);
             return;
         }
 
-        let socket;
-        let reconnectTimer;
+        let socket = null;
+        let reconnectTimer = null;
+        let scoreRefreshTimer = null;
         let reconnectDelay = 2000;
-        let shouldReconnect = true;
+        let active = true;
+
+        let messageQueue = Promise.resolve();
 
         lastSeqRef.current = 0;
 
-        setLoading(true);
-        setScore(null);
-        setBalls([]);
-        setChatMessages([]);
-        setCommentaries([]);
-        setError("");
-        setConnected(false);
+        const updateState = (updater) => {
+            if (active) {
+                setState((previous) => updater(previous));
+            }
+        };
+
+        // ------------------------------------------
+        // UPDATE BALLS
+        // ------------------------------------------
+
+        const updateBalls = (incomingBalls) => {
+            if (!incomingBalls?.length) return;
+
+            updateState((previous) => {
+                const merged = new Map();
+
+                [...previous.balls, ...incomingBalls].forEach((ball) => {
+                    if (ball?.seq != null) {
+                        merged.set(ball.seq, ball);
+                    }
+                });
+
+                return {
+                    ...previous,
+                    balls: [...merged.values()]
+                        .sort((a, b) => b.seq - a.seq)
+                        .slice(0, 10)
+                };
+            });
+        };
+
+        // ------------------------------------------
+        // EVENT QUEUE
+        // ------------------------------------------
+
+        const enqueue = (task) => {
+            messageQueue = messageQueue
+                .then(async () => {
+                    if (active) {
+                        await task();
+                    }
+                })
+                .catch((err) => {
+                    console.error(
+                        "Live event processing failed:",
+                        err
+                    );
+                });
+
+            return messageQueue;
+        };
+
+        // ------------------------------------------
+        // SCORE REFRESH
+        // ------------------------------------------
+
+        const refreshScore = async () => {
+            if (!active) return;
+
+            try {
+                const response = await api.get(
+                    `/matches/${matchId}/score`
+                );
+
+                updateState((previous) => ({
+                    ...previous,
+                    score: response.data.score
+                }));
+            } catch (err) {
+                console.error("Score refresh failed:", err);
+            }
+        };
+
+        const scheduleScoreRefresh = () => {
+            clearTimeout(scoreRefreshTimer);
+
+            scoreRefreshTimer = setTimeout(() => {
+                if (active) {
+                    refreshScore();
+                }
+            }, 300);
+        };
+
+        // ------------------------------------------
+        // RECOVER MISSED BALLS
+        // ------------------------------------------
+
+        const recoverMissingBalls = async (since) => {
+            let cursor = since;
+            let recovered = false;
+
+            try {
+                while (active) {
+                    const response = await api.get(
+                        `/matches/${matchId}/balls?since=${cursor}&limit=100`
+                    );
+
+                    if (!active) return recovered;
+
+                    const data = response.data;
+                    const page = data.balls || [];
+
+                    if (page.length === 0) break;
+
+                    const sortedBalls = [...page].sort(
+                        (a, b) => a.seq - b.seq
+                    );
+
+                    updateBalls(sortedBalls);
+
+                    const pageLastSeq =
+                        sortedBalls[sortedBalls.length - 1].seq;
+
+                    lastSeqRef.current = Math.max(
+                        lastSeqRef.current,
+                        pageLastSeq
+                    );
+
+                    recovered = true;
+
+                    if (
+                        !data.hasMore ||
+                        data.nextSince <= cursor
+                    ) {
+                        break;
+                    }
+
+                    cursor = data.nextSince;
+                }
+            } catch (err) {
+                console.error("Ball recovery failed:", err);
+            }
+
+            return recovered;
+        };
+
+        // ------------------------------------------
+        // PROCESS INCOMING BALL
+        // ------------------------------------------
+
+        const processBall = async (newBall) => {
+            if (
+                !newBall ||
+                !Number.isSafeInteger(newBall.seq) ||
+                newBall.seq <= lastSeqRef.current
+            ) {
+                return;
+            }
+
+            if (newBall.seq > lastSeqRef.current + 1) {
+                await recoverMissingBalls(lastSeqRef.current);
+            }
+
+            if (!active) return;
+
+            if (newBall.seq > lastSeqRef.current) {
+                updateBalls([newBall]);
+                lastSeqRef.current = newBall.seq;
+            }
+
+            scheduleScoreRefresh();
+        };
+
+        // ------------------------------------------
+        // INITIAL MATCH DATA
+        // ------------------------------------------
 
         const loadMatch = async () => {
             try {
                 const [
-    scoreResponse,
-    ballsResponse,
-    commentaryResponse
-] = await Promise.all([
-    api.get(`/matches/${matchId}/score`),
-    api.get(`/matches/${matchId}/balls?since=0`),
-    api.get(`/matches/${matchId}/commentary`)
-]);
+                    scoreResponse,
+                    ballsResponse,
+                    commentaryResponse
+                ] = await Promise.all([
+                    api.get(`/matches/${matchId}/score`),
 
-                if (!shouldReconnect) return;
+                    api.get(
+                        `/matches/${matchId}/balls?latest=true&limit=100`
+                    ),
 
-                const fetchedBalls = ballsResponse.data.balls || [];
+                    api.get(`/matches/${matchId}/commentary`)
+                ]);
+
+                if (!active) return;
+
+                const fetchedBalls =
+                    ballsResponse.data.balls || [];
 
                 const latestSeq = fetchedBalls.reduce(
                     (max, ball) => Math.max(max, ball.seq),
@@ -58,32 +225,38 @@ const useLiveMatch = (matchId, enabled = true) => {
 
                 lastSeqRef.current = latestSeq;
 
-                setScore(scoreResponse.data.score);
-
-                setCommentaries(
-    commentaryResponse.data.commentaries || []
-);
-
-                setBalls(
-                    [...fetchedBalls]
+                updateState((previous) => ({
+                    ...previous,
+                    score: scoreResponse.data.score,
+                    commentaries:
+                        commentaryResponse.data.commentaries || [],
+                    balls: [...fetchedBalls]
                         .sort((a, b) => b.seq - a.seq)
                         .slice(0, 10)
-                );
-
+                }));
             } catch (err) {
-                if (!shouldReconnect) return;
+                if (!active) return;
 
                 console.error("Match loading failed:", err);
-                setError("Unable to load match data.");
+
+                updateState((previous) => ({
+                    ...previous,
+                    error: "Unable to load match data."
+                }));
             } finally {
-                if (shouldReconnect) {
-                    setLoading(false);
-                }
+                updateState((previous) => ({
+                    ...previous,
+                    loading: false
+                }));
             }
         };
 
+        // ------------------------------------------
+        // WEBSOCKET CONNECTION
+        // ------------------------------------------
+
         const connectWebSocket = () => {
-            if (!shouldReconnect) return;
+            if (!active) return;
 
             const wsBase =
                 import.meta.env.VITE_WS_URL ||
@@ -92,106 +265,110 @@ const useLiveMatch = (matchId, enabled = true) => {
             const wsUrl =
                 `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
 
-            socket = new WebSocket(wsUrl);
+            const ws = new WebSocket(wsUrl);
 
-            socket.onopen = () => {
-                if (!shouldReconnect) {
-                    socket.close();
+            socket = ws;
+
+            ws.onopen = () => {
+                if (!active) {
+                    ws.close();
                     return;
                 }
 
-                console.log("WebSocket connected:", matchId);
-                setConnected(true);
+                console.log(
+                    "WebSocket connected:",
+                    matchId
+                );
+
+                updateState((previous) => ({
+                    ...previous,
+                    connected: true
+                }));
+
                 reconnectDelay = 2000;
+
+                enqueue(async () => {
+                    await recoverMissingBalls(lastSeqRef.current);
+                    await refreshScore();
+                });
             };
 
-            socket.onmessage = async (event) => {
+            ws.onmessage = (event) => {
                 try {
                     const message = JSON.parse(event.data);
 
-                    // Handle live chat messages
                     if (message.type === "chat") {
                         const newMessage = message.chat;
 
                         if (!newMessage?._id) return;
 
-                        setChatMessages((previous) => {
+                        updateState((previous) => {
                             if (
-                                previous.some(
-                                    (chat) => chat._id === newMessage._id
+                                previous.chatMessages.some(
+                                    (item) => item._id === newMessage._id
                                 )
                             ) {
                                 return previous;
                             }
 
-                            return [...previous, newMessage].slice(-100);
+                            return {
+                                ...previous,
+                                chatMessages: [
+                                    ...previous.chatMessages,
+                                    newMessage
+                                ].slice(-100)
+                            };
                         });
 
                         return;
                     }
 
-                    // Handle AI commentary
                     if (message.type === "commentary") {
                         const newCommentary = message.commentary;
 
                         if (!newCommentary?._id) return;
 
-                        setCommentaries((previous) => {
+                        updateState((previous) => {
                             if (
-                                previous.some(
+                                previous.commentaries.some(
                                     (item) => item._id === newCommentary._id
                                 )
                             ) {
                                 return previous;
                             }
 
-                            return [newCommentary, ...previous].slice(0, 50);
+                            return {
+                                ...previous,
+                                commentaries: [
+                                    newCommentary,
+                                    ...previous.commentaries
+                                ].slice(0, 50)
+                            };
                         });
 
                         return;
                     }
 
-                    // Handle live ball updates
-                    if (message.type !== "ball") return;
-
-                    const newBall = message.ball;
-
-                    if (newBall.seq <= lastSeqRef.current) return;
-
-                    lastSeqRef.current = newBall.seq;
-
-                    setBalls((previous) =>
-                        [
-                            newBall,
-                            ...previous.filter(
-                                (ball) => ball.seq !== newBall.seq
-                            )
-                        ]
-                            .sort((a, b) => b.seq - a.seq)
-                            .slice(0, 10)
-                    );
-
-                    try {
-                        const response = await api.get(
-                            `/matches/${matchId}/score`
+                    if (message.type === "ball") {
+                        enqueue(() =>
+                            processBall(message.ball)
                         );
-
-                        if (shouldReconnect) {
-                            setScore(response.data.score);
-                        }
-                    } catch (err) {
-                        console.error("Score refresh failed:", err);
                     }
-
                 } catch (err) {
-                    console.error("Invalid WebSocket message:", err);
+                    console.error(
+                        "Invalid WebSocket message:",
+                        err
+                    );
                 }
             };
 
-            socket.onclose = () => {
-                setConnected(false);
+            ws.onclose = () => {
+                if (!active) return;
 
-                if (!shouldReconnect) return;
+                updateState((previous) => ({
+                    ...previous,
+                    connected: false
+                }));
 
                 reconnectTimer = setTimeout(() => {
                     reconnectDelay = Math.min(
@@ -203,45 +380,53 @@ const useLiveMatch = (matchId, enabled = true) => {
                 }, reconnectDelay);
             };
 
-            socket.onerror = (err) => {
+            ws.onerror = (err) => {
                 console.error("WebSocket error:", err);
-                socket.close();
+                ws.close();
             };
         };
+
+        // ------------------------------------------
+        // INITIALIZATION
+        // ------------------------------------------
 
         const initialize = async () => {
             await loadMatch();
 
-            if (shouldReconnect) {
+            if (active) {
                 connectWebSocket();
             }
         };
 
         initialize();
 
+        // ------------------------------------------
+        // CLEANUP
+        // ------------------------------------------
+
         return () => {
-            shouldReconnect = false;
+            active = false;
 
             clearTimeout(reconnectTimer);
+            clearTimeout(scoreRefreshTimer);
 
             if (socket) {
                 socket.close();
             }
-
-            setConnected(false);
         };
-
     }, [matchId, enabled]);
 
     return {
-        score,
-        balls,
-        chatMessages,
-        setChatMessages,
-        commentaries,
-        connected,
-        loading,
-        error
+        ...state,
+        setChatMessages: (updater) => {
+            setState((previous) => ({
+                ...previous,
+                chatMessages:
+                    typeof updater === "function"
+                        ? updater(previous.chatMessages)
+                        : updater
+            }));
+        }
     };
 };
 

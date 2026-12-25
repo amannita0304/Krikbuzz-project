@@ -1,52 +1,92 @@
 
 const CommentaryPanel = ({ commentaries = [] }) => {
+    const getCommentaryStyle = (text = "") => {
+        const lowerText = text.toLowerCase();
+
+        if (
+            /\b(six|four|boundary|maximum)\b/.test(lowerText)
+        ) {
+            return {
+                label: "BOUNDARY",
+                color: "text-emerald-400",
+                dot: "bg-emerald-400"
+            };
+        }
+
+        if (
+            /\b(wicket|dismissed|bowled|caught|run out|lbw)\b/.test(lowerText)
+        ) {
+            return {
+                label: "WICKET",
+                color: "text-red-400",
+                dot: "bg-red-400"
+            };
+        }
+
+        return {
+            label: "COMMENTARY",
+            color: "text-slate-500",
+            dot: "bg-slate-500"
+        };
+    };
+
     return (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-            <div className="flex items-center justify-between mb-4">
-                <div>
-                    <h2 className="text-lg font-bold text-gray-900">
-                        AI Match Commentary
-                    </h2>
-                    <p className="text-sm text-gray-500">
-                        Live insights powered by AI
-                    </p>
-                </div>
-
-                <span className="flex items-center gap-2 text-xs font-medium text-green-600">
-                    <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-                    LIVE
-                </span>
-            </div>
-
+        <div>
             {commentaries.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                    <p className="font-medium">Waiting for commentary...</p>
-                    <p className="text-sm mt-1">
-                        AI commentary will appear after the next delivery.
+                <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full border border-slate-800 bg-slate-900 text-xl">
+                        🏏
+                    </div>
+
+                    <p className="mt-4 text-sm font-semibold text-slate-300">
+                        Waiting for commentary
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                        AI insights will appear after the next delivery.
                     </p>
                 </div>
             ) : (
-                <div className="space-y-3 max-h-96 overflow-y-auto">
-                    {commentaries.map((item) => (
-                        <div
-                            key={item._id}
-                            className="border-l-4 border-blue-500 pl-3 py-2"
-                        >
-                            <div className="flex items-center justify-between mb-1">
-                                <span className="text-xs font-semibold text-blue-600">
-                                    {item.over + 1}.{item.ballNumber} OVER
-                                </span>
+                <div className="max-h-[620px] space-y-0 overflow-y-auto">
+                    {commentaries.map((item, index) => {
+                        const style = getCommentaryStyle(item.text);
 
-                                <span className="text-xs text-gray-400">
-                                    Innings {item.innings}
-                                </span>
-                            </div>
+                        return (
+                            <article
+                                key={
+                                    item._id ||
+                                    `${item.innings}-${item.over}-${item.ballNumber}-${index}`
+                                }
+                                className="flex gap-4 border-b border-slate-800/70 py-4 last:border-0"
+                            >
+                                {/* Delivery number */}
+                                <div className="w-12 shrink-0 pt-0.5">
+                                    <span className="text-sm font-bold tabular-nums text-slate-300">
+                                        {item.over + 1}.{item.ballNumber}
+                                    </span>
 
-                            <p className="text-sm text-gray-800 leading-relaxed">
-                                {item.text}
-                            </p>
-                        </div>
-                    ))}
+                                    <p className="mt-1 text-[9px] uppercase tracking-wider text-slate-600">
+                                        Innings {item.innings}
+                                    </p>
+                                </div>
+
+                                {/* Commentary content */}
+                                <div className="min-w-0 flex-1">
+                                    <div className="mb-2 flex items-center gap-2">
+                                        <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+
+                                        <span className={`text-[9px] font-bold tracking-[0.15em] ${style.color}`}>
+                                            {style.label}
+                                        </span>
+                                    </div>
+
+                                    <p className="text-sm leading-6 text-slate-300">
+                                        {item.text}
+                                    </p>
+                                </div>
+                            </article>
+                        );
+                    })}
                 </div>
             )}
         </div>

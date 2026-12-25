@@ -11,6 +11,7 @@ import MatchPage from "./pages/MatchPage";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Leaderboard from "./pages/Leaderboard";
+import Predictions from "./pages/Predictions";
 
 function App() {
     return (
@@ -19,17 +20,32 @@ function App() {
                 <Route path="/" element={<HomePage />} />
 
                 <Route
+                    path="/match/provider/:providerMatchId"
+                    element={<MatchPage />}
+                />
+
+                <Route
                     path="/match/:matchId"
                     element={<MatchPage />}
                 />
 
-                <Route path="/login" element={<Login />} />
+                <Route
+                    path="/predictions"
+                    element={<Predictions />}
+                />
 
+                <Route
+                    path="/leaderboard"
+                    element={<Leaderboard />}
+                />
+
+                <Route path="/login" element={<Login />} />
                 <Route path="/signup" element={<Signup />} />
 
-                <Route path="*" element={<Navigate to="/" replace />} />
-
-                <Route path="/leaderboard" element={<Leaderboard />} />
+                <Route
+                    path="*"
+                    element={<Navigate to="/" replace />}
+                />
             </Routes>
         </BrowserRouter>
     );

@@ -1,0 +1,29 @@
+
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+client/.env
+client/.env.*
+server/.env
+server/.env.*
+
+# Production builds
+dist/
+client/dist/
+server/dist/
+
+# Local files and logs
+*.log
+npm-debug.log*
+playing-xi-response.json
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/

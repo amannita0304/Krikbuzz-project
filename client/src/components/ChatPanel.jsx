@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Send, MessageCircle } from "lucide-react";
 import api from "../services/api";
 
 const ChatPanel = ({ matchId, messages, setMessages, user }) => {
@@ -9,7 +10,6 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
     const [sending, setSending] = useState(false);
     const [error, setError] = useState("");
 
-    // Load previous messages
     useEffect(() => {
         let cancelled = false;
 
@@ -40,8 +40,7 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
                             .slice(-100);
                     });
                 }
-
-            } catch (err) {
+            } catch {
                 if (!cancelled) {
                     setError("Unable to load chat history.");
                 }
@@ -59,7 +58,6 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
         };
     }, [matchId, setMessages]);
 
-    // Send a message
     const handleSend = async (e) => {
         e.preventDefault();
 
@@ -93,7 +91,6 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
             }
 
             setText("");
-
         } catch (err) {
             const status = err.response?.status;
 
@@ -115,33 +112,35 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
     };
 
     return (
-        <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+        <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-[#131A29]">
 
             {/* Header */}
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+            <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4 sm:px-5">
                 <div>
-                    <h2 className="text-lg font-bold text-gray-900">
+                    <h2 className="text-sm font-semibold text-white">
                         Live Chat
                     </h2>
-                    <p className="text-xs text-gray-500 mt-1">
+
+                    <p className="mt-1 text-xs text-slate-500">
                         Discuss the match with other fans
                     </p>
                 </div>
 
-                <span className="text-xs bg-green-50 text-green-700 px-3 py-1 rounded-full">
-                    ● Match Discussion
-                </span>
+                <div className="flex items-center gap-2 text-xs text-emerald-400">
+                    <MessageCircle size={14} />
+                    Match Discussion
+                </div>
             </div>
 
             {/* Messages */}
-            <div className="h-80 overflow-y-auto p-4 space-y-4 bg-gray-50">
+            <div className="h-[340px] space-y-4 overflow-y-auto bg-[#0F1725] p-4 sm:h-[400px] sm:p-5">
 
                 {loading ? (
-                    <p className="text-center text-sm text-gray-500 py-10">
+                    <p className="py-12 text-center text-sm text-slate-500">
                         Loading messages...
                     </p>
                 ) : messages.length === 0 ? (
-                    <p className="text-center text-sm text-gray-500 py-10">
+                    <p className="py-12 text-center text-sm text-slate-500">
                         No messages yet. Start the conversation!
                     </p>
                 ) : (
@@ -157,23 +156,23 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
                                     isMine ? "items-end" : "items-start"
                                 }`}
                             >
-                                <span className="text-xs text-gray-500 mb-1">
+                                <span className="mb-1 text-[11px] text-slate-500">
                                     {message.name}
                                 </span>
 
                                 <div
-                                    className={`max-w-[85%] rounded-xl px-4 py-2 ${
+                                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${
                                         isMine
-                                            ? "bg-blue-600 text-white"
-                                            : "bg-white border border-gray-200 text-gray-800"
+                                            ? "rounded-br-sm bg-emerald-500 text-slate-950"
+                                            : "rounded-bl-sm border border-slate-700/80 bg-[#1A2537] text-slate-200"
                                     }`}
                                 >
-                                    <p className="text-sm break-words">
+                                    <p className="break-words text-sm leading-5">
                                         {message.text}
                                     </p>
                                 </div>
 
-                                <span className="text-[10px] text-gray-400 mt-1">
+                                <span className="mt-1 text-[10px] text-slate-600">
                                     {new Date(
                                         message.createdAt
                                     ).toLocaleTimeString("en-IN", {
@@ -190,19 +189,18 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
             {/* Error */}
             {error && (
                 <div className="px-4 pt-3">
-                    <p className="text-sm text-red-600">
+                    <p className="text-xs text-red-400">
                         {error}
                     </p>
                 </div>
             )}
 
-            {/* Message Input */}
-            <div className="p-4 border-t border-gray-100">
-
+            {/* Input */}
+            <div className="border-t border-slate-800/80 p-4">
                 {user ? (
                     <form
                         onSubmit={handleSend}
-                        className="flex gap-2"
+                        className="flex min-w-0 gap-2"
                     >
                         <input
                             type="text"
@@ -211,22 +209,25 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
                             onChange={(e) => setText(e.target.value)}
                             placeholder="Share your thoughts..."
                             maxLength={300}
-                            className="flex-1 min-w-0 bg-white text-gray-900 placeholder:text-gray-400 border border-gray-300 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 caret-blue-600"
+                            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-[#0F1725] px-4 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-emerald-500/70 focus:ring-1 focus:ring-emerald-500/30"
                         />
 
                         <button
                             type="submit"
                             disabled={sending || !text.trim()}
-                            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 rounded-xl text-sm font-semibold"
+                            className="flex shrink-0 items-center gap-2 rounded-xl bg-emerald-500 px-3.5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                            {sending ? "Sending..." : "Send"}
+                            <Send size={15} />
+                            <span className="hidden sm:inline">
+                                {sending ? "Sending..." : "Send"}
+                            </span>
                         </button>
                     </form>
                 ) : (
-                    <p className="text-sm text-center text-gray-600">
+                    <p className="text-center text-sm text-slate-400">
                         <Link
                             to="/login"
-                            className="text-blue-600 font-semibold"
+                            className="font-semibold text-emerald-400 hover:text-emerald-300"
                         >
                             Log in
                         </Link>
@@ -234,11 +235,11 @@ const ChatPanel = ({ matchId, messages, setMessages, user }) => {
                     </p>
                 )}
 
-                <p className="text-xs text-gray-400 mt-2 text-right">
+                <p className="mt-2 text-right text-[10px] text-slate-600">
                     {text.length}/300 characters
                 </p>
             </div>
-        </div>
+        </section>
     );
 };
 

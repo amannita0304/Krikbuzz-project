@@ -1,64 +1,83 @@
-import { Radio } from "lucide-react";
 
 const Scoreboard = ({ score, connected }) => {
     if (!score) return null;
 
     return (
-        <div className="rounded-2xl border border-slate-800 bg-[#111b2e] p-6">
-
-            <div className="mb-6 flex items-center justify-between">
-                <span className="text-sm text-slate-400">
-                    INDIA vs AUSTRALIA
+        <section className="border-b border-slate-800/80 pb-6">
+            {/* Match label */}
+            <div className="mb-3 flex items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-400">
+                    Krikbuzz Live
                 </span>
 
-                <span className="flex items-center gap-2 text-sm">
-                    <span className={`h-2 w-2 rounded-full ${
-                        connected ? "bg-green-400" : "bg-red-400"
-                    }`} />
+                <span className="h-1 w-1 rounded-full bg-slate-600" />
 
-                    {connected ? "LIVE" : "DISCONNECTED"}
+                <span className="text-xs text-slate-500">
+                    Innings {score.innings}
                 </span>
             </div>
 
-            <div className="text-center">
+            {/* Teams and live status */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="min-w-0 text-lg font-bold tracking-tight text-white sm:text-2xl">
+                    {score.homeTeam}
+                    <span className="mx-2 font-normal text-slate-600">
+                        vs
+                    </span>
+                    {score.awayTeam}
+                </h1>
 
-                <h2 className="text-2xl font-bold">
-                    {score.homeTeam} vs {score.awayTeam}
-                </h2>
+                <div className="flex items-center gap-2 rounded-full border border-slate-800 px-3 py-1.5">
+                    <span
+                        className={`h-2 w-2 rounded-full ${
+                            connected
+                                ? "animate-pulse bg-emerald-400"
+                                : "bg-red-400"
+                        }`}
+                    />
 
-                <div className="my-5 text-5xl font-bold tracking-tight">
-                    {score.runs}/{score.wickets}
-                </div>
-
-                <p className="text-slate-400">
-                    {score.overs} Overs
-                </p>
-
-                <div className="mt-7 grid grid-cols-2 gap-4 border-t border-slate-700 pt-5">
-
-                    <div>
-                        <p className="text-sm text-slate-400">
-                            Run Rate
-                        </p>
-
-                        <p className="mt-1 text-xl font-semibold">
-                            {score.runRate}
-                        </p>
-                    </div>
-
-                    <div>
-                        <p className="text-sm text-slate-400">
-                            Innings
-                        </p>
-
-                        <p className="mt-1 text-xl font-semibold">
-                            {score.innings}
-                        </p>
-                    </div>
-
+                    <span
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                            connected ? "text-emerald-400" : "text-red-400"
+                        }`}
+                    >
+                        {connected ? "Live" : "Disconnected"}
+                    </span>
                 </div>
             </div>
-        </div>
+
+            {/* Score */}
+            <div className="mt-5 flex flex-wrap items-end gap-x-4 gap-y-2">
+                <div className="flex items-baseline gap-3">
+                    <span className="text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
+                        {score.runs}/{score.wickets}
+                    </span>
+
+                    <span className="text-sm font-medium text-slate-400">
+                        ({score.overs} ov)
+                    </span>
+                </div>
+            </div>
+
+            {/* Match metadata */}
+            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                <div className="flex items-center gap-2">
+                    <span className="text-slate-500">CRR</span>
+                    <span className="font-semibold tabular-nums text-slate-200">
+                        {score.runRate}
+                    </span>
+                </div>
+
+                <span className="hidden h-3 w-px bg-slate-800 sm:block" />
+
+                <div className="flex items-center gap-2">
+                    <span className="text-slate-500">Innings</span>
+                    <span className="font-semibold text-slate-200">
+                        {score.innings}
+                    </span>
+                </div>
+            </div>
+        </section>
     );
 };
 

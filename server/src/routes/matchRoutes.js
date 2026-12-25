@@ -10,6 +10,7 @@ import chatRateLimiter from "../middleware/chatRateLimiter.js";
 import { moderateMessage } from "../services/moderationService.js";
 import Commentary from "../models/Commentary.js";
 import generateMatchAnswer from "../services/matchQAService.js";
+import Scorecard from "../models/Scorecard.js";
 
 const router = express.Router();
 
@@ -37,6 +38,304 @@ router.get("/", async (req, res) => {
     }
 });
 
+
+// ============================================
+// GET REAL PROVIDER MATCH DETAILS
+// ============================================
+router.get("/provider/:providerMatchId", async (req, res) => {
+    try {
+        const { providerMatchId } = req.params;
+
+        const match = await Match.findOne({
+            provider: "apish",
+            providerMatchId: String(providerMatchId)
+        }).lean();
+
+        if (!match) {
+            return res.status(404).json({
+                success: false,
+                message: "Provider match not found."
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            match
+        });
+
+    } catch (error) {
+        console.error("Provider match details error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch provider match details."
+        });
+    }
+});
+
+
+
+// ============================================
+// PROVIDER MATCH AI Q&A
+// ============================================
+
+router.post(
+    "/provider/:providerMatchId/ask",
+    protect,
+    async (req, res) => {
+        try {
+            const { providerMatchId } = req.params;
+            const { question, conversationHistory = [] } = req.body;
+
+            // 1. Validate question.
+            if (
+                typeof question !== "string" ||
+                !question.trim() ||
+                question.trim().length > 500
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Question must contain 1-500 characters."
+                });
+            }
+
+           // 2. Validate conversation history.
+if (
+    !Array.isArray(conversationHistory) ||
+    conversationHistory.length > 10
+) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid conversation history."
+    });
+}
+
+const validHistory = conversationHistory.every((item) =>
+    item &&
+    typeof item.question === "string" &&
+    typeof item.answer === "string" &&
+    item.question.trim().length > 0 &&
+    item.question.trim().length <= 500 &&
+    item.answer.trim().length > 0 &&
+    item.answer.trim().length <= 12000
+);
+
+if (!validHistory) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid conversation history format."
+    });
+}
+            // 3. Fetch provider match from MongoDB.
+            const match = await Match.findOne({
+                provider: "apish",
+                providerMatchId: String(providerMatchId)
+            }).lean();
+
+            if (!match) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Provider match not found."
+                });
+            }
+
+            // 4. Fetch already-saved scorecard from MongoDB.
+            // This does NOT call API.SH.
+            const savedScorecard = await Scorecard.findOne({
+                providerMatchId: String(providerMatchId)
+            }).lean();
+
+            // Support both direct and wrapped response structures.
+            const scorecardData =
+                savedScorecard?.data?.data ||
+                savedScorecard?.data ||
+                null;
+
+
+            
+
+            const scorecardMatch = scorecardData?.match || null;
+
+            // 5. Prepare final match result from scorecard.
+            const providerScore = (scorecardMatch?.teams || []).map(
+                (item) => ({
+                    team: item.team?.name || "Unknown team",
+                    score: item.score || item.score_info || null,
+                    isWinner: item.is_winner ?? false
+                })
+            );
+
+            // 6. Prepare detailed innings information.
+            const innings = (scorecardData?.innings || []).map(
+                (inning) => ({
+                    inningsNumber: inning.number,
+                    team: inning.team?.name || "Unknown team",
+
+                    score: {
+                        runs: inning.runs,
+                        wickets: inning.wickets,
+                        overs: inning.overs,
+                        balls: inning.balls,
+                        target: inning.target ?? null,
+                        extras: inning.extras || null
+                    },
+
+                    batting: (inning.batting || []).map((item) => ({
+                        player: item.player?.name || "Unknown player",
+                        runs: item.runs,
+                        balls: item.balls,
+                        fours: item.fours,
+                        sixes: item.sixes,
+                        strikeRate: item.strike_rate,
+                        dismissal: item.dismissal || null,
+                        isOut: item.is_out
+                    })),
+
+                    bowling: (inning.bowling || []).map((item) => ({
+                        player: item.player?.name || "Unknown player",
+                        overs: item.overs,
+                        maidens: item.maidens,
+                        runs: item.runs,
+                        wickets: item.wickets,
+                        economy: item.economy,
+                        dots: item.dots,
+                        wides: item.wides,
+                        noBalls: item.no_balls
+                    })),
+
+                    fallOfWickets: (inning.fall_of_wickets || []).map(
+                        (item) => ({
+                            wicket: item.wicket,
+                            runs: item.runs,
+                            overs: item.overs,
+                            player: item.player?.name || "Unknown player"
+                        })
+                    ),
+
+                    partnerships: (inning.partnerships || []).map(
+                        (item) => ({
+                            player1: item.player1?.name,
+                            player2: item.player2?.name,
+                            runs: item.runs,
+                            balls: item.balls,
+                            player1Runs: item.player1_runs,
+                            player2Runs: item.player2_runs
+                        })
+                    )
+                })
+            );
+
+            // 7. Prepare awards and match milestones.
+            const awards = (scorecardData?.awards || []).map(
+                (award) => ({
+                    type: award.type || award.award_type || null,
+                    name:
+                        award.player?.name ||
+                        award.name ||
+                        null,
+                    stats: award.inningStats || null
+                })
+            );
+
+            const matchNotes = scorecardData?.notes?.groups || [];
+
+            // 8. Prepare squads from previously saved MongoDB data.
+            const squadData = match.providerSquads || null;
+
+            const squads = squadData
+                ? {
+                    teams: (squadData.teams || []).map((teamItem) => ({
+                        team: teamItem.team?.name || "Unknown team",
+                        type: teamItem.type || null,
+
+                        players: (teamItem.players || []).map((player) => ({
+                            name: player.name,
+                            role: player.role || null,
+                            playingRoles: player.playing_roles || [],
+                            battingStyles: player.batting_styles || [],
+                            bowlingStyles: player.bowling_styles || [],
+                            withdrawn: player.is_withdrawn || false
+                        }))
+                    })),
+
+                    bench: squadData.bench || [],
+                    impactPlayers: squadData.impact_players || []
+                }
+                : "Squad data has not been fetched yet.";
+
+            // 9. Prepare recent commentary.
+            const recentCommentary = Array.isArray(
+                match.providerCommentary?.comments
+            )
+                ? match.providerCommentary.comments.slice(-20)
+                : [];
+
+            // 10. Build complete AI context.
+            const matchContext = {
+                match: {
+                    providerMatchId: match.providerMatchId,
+                    homeTeam: match.homeTeam,
+                    awayTeam: match.awayTeam,
+                    status: match.status,
+                    statusText: match.statusText,
+                    format: match.format,
+                    series: match.seriesName,
+                    season: match.season,
+                    venue: match.venue,
+                    city: match.city,
+                    country: match.country,
+                    startTime: match.startTime
+                },
+
+                result: providerScore.length > 0
+                    ? providerScore
+                    : "Full result is not available in the saved scorecard.",
+
+                currentScore: {
+                    innings: match.currentInnings,
+                    runs: match.runs,
+                    wickets: match.wickets,
+                    overs: `${match.currentOver}.${match.currentBall}`,
+                    legalBalls: match.legalBalls,
+                    inningsScores: match.inningsScores || []
+                },
+
+                scorecard: innings.length > 0
+                    ? innings
+                    : "Detailed scorecard is not available yet.",
+
+                awards,
+
+                matchNotes,
+
+                squads,
+
+                recentCommentary
+            };
+
+            // 11. Generate answer using the existing Gemini service.
+            const answer = await generateMatchAnswer(
+                question.trim(),
+                matchContext,
+                conversationHistory.slice(-10)
+            );
+
+            return res.status(200).json({
+                success: true,
+                question: question.trim(),
+                answer
+            });
+
+        } catch (error) {
+            console.error("Provider match Q&A error:", error);
+
+            return res.status(503).json({
+                success: false,
+                message: "AI Match Q&A is temporarily unavailable."
+            });
+        }
+    }
+);
 // ============================================
 // GET MATCH BY ID
 // ============================================
@@ -142,11 +441,13 @@ router.post("/:id/simulate", protect, adminOnly, async (req, res) => {
 // ============================================
 // GET BALL HISTORY
 // ============================================
+
+
 router.get("/:id/balls", async (req, res) => {
     try {
         const match = await Match.findOne({
             matchId: req.params.id
-        });
+        }).select("_id");
 
         if (!match) {
             return res.status(404).json({
@@ -156,26 +457,56 @@ router.get("/:id/balls", async (req, res) => {
         }
 
         const since = Number(req.query.since || 0);
+        const limit = Number(req.query.limit || 100);
+        const latest = req.query.latest === "true";
 
-        if (!Number.isInteger(since) || since < 0) {
+        if (
+            !Number.isSafeInteger(since) ||
+            since < 0 ||
+            !Number.isSafeInteger(limit) ||
+            limit < 1 ||
+            limit > 500
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid sequence number."
+                message: "Invalid sequence number or limit."
             });
         }
 
-        const balls = await Ball.find({
-            matchId: match._id,
-            seq: { $gt: since }
-        })
-            .sort({ seq: -1 })
-            .limit(100);
+        let balls;
+        let hasMore = false;
 
-        balls.reverse();
+        if (latest) {
+            // Initial page load: get the most recent deliveries.
+            balls = await Ball.find({
+                matchId: match._id
+            })
+                .sort({ seq: -1 })
+                .limit(limit)
+                .lean();
+
+            balls.reverse();
+        } else {
+            // Recovery: fetch deliveries after the given sequence.
+            const results = await Ball.find({
+                matchId: match._id,
+                seq: { $gt: since }
+            })
+                .sort({ seq: 1 })
+                .limit(limit + 1)
+                .lean();
+
+            hasMore = results.length > limit;
+            balls = results.slice(0, limit);
+        }
 
         return res.status(200).json({
             success: true,
-            balls
+            balls,
+            hasMore,
+            nextSince: balls.length
+                ? balls[balls.length - 1].seq
+                : since
         });
 
     } catch (error) {
@@ -187,6 +518,7 @@ router.get("/:id/balls", async (req, res) => {
         });
     }
 });
+
 
 // ============================================
 // GET LIVE SCOREBOARD
